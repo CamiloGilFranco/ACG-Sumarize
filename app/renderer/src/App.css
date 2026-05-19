@@ -1,0 +1,169 @@
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: 40px 24px;
+}
+
+.ping-card {
+  border: 1px solid #ddd5c7;
+  background: #fffaf0;
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.card {
+  border: 1px solid #d6cfbf;
+  background: #fffdf8;
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.settings-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.settings-form label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.settings-form input,
+.settings-form select {
+  border: 1px solid #bfb7a5;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.95rem;
+}
+
+.settings-form button {
+  margin-top: 4px;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-weight: 600;
+  background: #1f5f5b;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.settings-form button:hover {
+  background: #174845;
+}
+
+.settings-inline-actions {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.hint {
+  font-size: 0.9rem;
+  color: #5c5342;
+  background: #f9f1df;
+  border: 1px solid #e1d3b6;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.divider {
+  border: 0;
+  border-top: 1px solid #ddd5c7;
+  margin: 18px 0;
+}
+
+.sessions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.session-card {
+  border: 1px solid #dcd3c3;
+  border-radius: 8px;
+  background: #fff;
+  padding: 12px;
+}
+
+.session-card h4 {
+  margin: 0 0 8px;
+}
+
+.session-card p {
+  margin: 0 0 6px;
+}
+
+.session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.session-actions button {
+  border: 1px solid #bfb7a5;
+  border-radius: 7px;
+  padding: 6px 10px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.session-actions button:hover {
+  background: #f2ede3;
+}
+
+.session-actions .danger-outline,
+.danger-outline {
+  border-color: #b64a35;
+  color: #8a2f1d;
+}
+
+.session-actions .danger-outline:hover,
+.danger-outline:hover {
+  background: #fff0ec;
+}
+
+.top-gap {
+  margin-top: 12px;
+}
+
+.card-active {
+  border-color: #c5d8d6;
+  background: #f6fbfb;
+}
+
+.danger {
+  margin-top: 10px;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-weight: 600;
+  background: #8a2f1d;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.danger:hover {
+  background: #6d2416;
+}
+
+.error-inline {
+  margin-top: 8px;
+  color: #8e1f0f;
+  white-space: pre-wrap;
+}
+
+.ok {
+  color: #1a5c2f;
+  font-weight: 600;
+}
+
+.error {
+  color: #8e1f0f;
+  font-weight: 600;
+}

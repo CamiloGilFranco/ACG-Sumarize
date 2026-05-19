@@ -1,0 +1,120 @@
+const { app, BrowserWindow, ipcMain, desktopCapturer, session } = require('electron');
+const path = require('path');
+const { createDatabaseService } = require('./services/db.service');
+const { createSettingsService } = require('./services/settings.service');
+const { createSessionsService } = require('./services/sessions.service');
+const { createProcessManagerService } = require('./services/process-manager.service');
+const { createKeyStorage } = require('./security/key-storage');
+const { registerSettingsIpc } = require('./ipc/settings.ipc');
+const { registerSessionsIpc } = require('./ipc/sessions.ipc');
+const { getProjectRoot } = require('./utils/paths');
+
+const isDev = !app.isPackaged;
+let databaseService;
+
+function emitToRenderer(channel, payload) {
+  const windows = BrowserWindow.getAllWindows();
+  windows.forEach((win) => {
+    if (!win.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  });
+}
+
+function registerIpcHandlers(services) {
+  ipcMain.handle('app:ping', async () => {
+    return {
+      ok: true,
+      message: 'pong',
+      timestamp: new Date().toISOString(),
+    };
+  });
+
+  registerSettingsIpc(ipcMain, services);
+  registerSessionsIpc(ipcMain, services);
+}
+
+function createMainWindow() {
+  const mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 1024,
+    minHeight: 700,
+    title: 'CallWhisper',
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  if (isDev) {
+    mainWindow.loadURL('http://localhost:5180');
+    mainWindow.webContents.openDevTools({ mode: 'detach' });
+    return;
+  }
+
+  mainWindow.loadFile(path.join(__dirname, '..', 'renderer-dist', 'index.html'));
+}
+
+app.whenReady().then(async () => {
+  session.defaultSession.setDisplayMediaRequestHandler(
+    async (_request, callback) => {
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 1, height: 1 },
+      });
+
+      callback({
+        video: sources[0],
+        audio: 'loopback',
+      });
+    },
+    {
+      useSystemPicker: true,
+    }
+  );
+
+  const userDataPath = app.getPath('userData');
+  const dataDirPath = path.join(userDataPath, 'data');
+  const outputDirPath = path.join(userDataPath, 'output', 'sessions');
+  const secureDirPath = path.join(userDataPath, 'secure');
+
+  databaseService = await createDatabaseService({ dataDirPath });
+  const keyStorage = createKeyStorage({ storePath: path.join(secureDirPath, 'keys.json') });
+  const settingsService = createSettingsService({
+    db: databaseService.db,
+    defaultOutputDir: outputDirPath,
+    persist: databaseService.save,
+    keyStorage,
+  });
+  const sessionsService = createSessionsService({
+    db: databaseService.db,
+    settingsService,
+    processManager: createProcessManagerService({ projectRoot: getProjectRoot() }),
+    persist: databaseService.save,
+    emit: emitToRenderer,
+  });
+
+  registerIpcHandlers({ settings: settingsService, sessions: sessionsService });
+  createMainWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow();
+    }
+  });
+}).catch((error) => {
+  console.error('Failed to initialize app:', error);
+  app.quit();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    if (databaseService?.ready) {
+      databaseService.close();
+    }
+    app.quit();
+  }
+});

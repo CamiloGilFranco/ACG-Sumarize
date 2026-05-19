@@ -1,0 +1,29 @@
+{
+  "name": "callwhisper",
+  "version": "1.0.0",
+  "description": "Local desktop meeting transcription app",
+  "main": "app/main/index.js",
+  "scripts": {
+    "predev": "kill-port 5180",
+    "dev:renderer": "npm run dev --prefix app/renderer",
+    "dev:electron": "wait-on http://localhost:5180 && electron .",
+    "dev": "concurrently -k \"npm:dev:renderer\" \"npm:dev:electron\"",
+    "build:renderer": "npm run build --prefix app/renderer",
+    "start": "electron ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@electron/rebuild": "^4.0.4",
+    "concurrently": "^9.2.1",
+    "electron": "^42.1.0",
+    "kill-port": "^2.0.1",
+    "wait-on": "^9.0.10"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.3.0",
+    "sql.js": "^1.14.1"
+  }
+}

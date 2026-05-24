@@ -58,6 +58,9 @@ function mapSession(row) {
     systemSourceId: row.system_source_id,
     systemSourceLabel: row.system_source_label,
     summaryContext: row.summary_context,
+    ingestionMode: row.ingestion_mode,
+    sourcePath: row.source_path,
+    sourceType: row.source_type,
     startedAt: row.started_at,
     endedAt: row.ended_at,
     durationSeconds: row.duration_seconds,
@@ -80,6 +83,15 @@ function createSessionsService(options) {
   const persist = options?.persist;
   const emit = options?.emit;
   const activeRecordings = new Map();
+  const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.ogg', '.webm', '.flac']);
+  const VIDEO_EXTENSIONS = new Set(['.mp4', '.mkv', '.mov', '.webm']);
+
+  const detectSourceType = (filePath) => {
+    const ext = path.extname(filePath || '').toLowerCase();
+    if (VIDEO_EXTENSIONS.has(ext)) return 'video';
+    if (AUDIO_EXTENSIONS.has(ext)) return 'audio';
+    return '';
+  };
 
   const getElapsedSeconds = (recordingState) => {
     if (!recordingState) return 0;
@@ -136,6 +148,9 @@ function createSessionsService(options) {
           sessionName: current.name,
           provider: current.providerUsed,
           audioPath: current.audioPath,
+          sourcePath: current.sourcePath || current.audioPath,
+          sourceType: current.sourceType || 'audio',
+          ingestionMode: current.ingestionMode || 'live_capture',
           summaryContext: current.summaryContext || '',
           apiKey: settings?.apiKey || '',
           language: settings?.language || 'es',
@@ -239,11 +254,11 @@ function createSessionsService(options) {
         `INSERT INTO sessions (
           id, name, audio_mode, status, provider_used, started_at,
           mic_device_id, mic_device_label, system_source_id, system_source_label,
-          summary_context,
+          summary_context, ingestion_mode, source_path, source_type,
           ended_at, duration_seconds, session_dir, audio_path,
           transcript_path, summary_path, metadata_path,
           error_code, error_message, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           sessionId,
           name,
@@ -256,6 +271,9 @@ function createSessionsService(options) {
           systemSourceId,
           systemSourceLabel,
           summaryContext,
+          'live_capture',
+          null,
+          'audio',
           null,
           null,
           sessionDir,
@@ -273,6 +291,90 @@ function createSessionsService(options) {
       if (typeof persist === 'function') {
         persist();
       }
+
+      return this.getById(sessionId);
+    },
+
+    createFromResource(payload) {
+      const name = payload?.name?.trim();
+      const resourcePath = payload?.resourcePath;
+      const summaryContext = payload?.summaryContext ? String(payload.summaryContext).trim().slice(0, 2000) : null;
+
+      if (!name || name.length < 3 || name.length > 120) {
+        throw new Error('El nombre de sesion debe tener entre 3 y 120 caracteres');
+      }
+      if (!resourcePath || !fs.existsSync(resourcePath)) {
+        throw new Error('Archivo no encontrado para cargar recurso');
+      }
+
+      const sourceType = detectSourceType(resourcePath);
+      if (!sourceType) {
+        throw new Error('Formato no soportado. Usa audio o video compatible.');
+      }
+
+      const settings = settingsService.get();
+      if (!settings) {
+        throw new Error('No existe configuracion guardada');
+      }
+
+      const startedAt = nowIso();
+      const sessionId = crypto.randomUUID();
+      const sessionFolder = formatSessionDirName(name, startedAt);
+      const sessionDir = path.join(settings.outputDir, sessionFolder);
+      fs.mkdirSync(sessionDir, { recursive: true });
+
+      const sourceExt = path.extname(resourcePath).toLowerCase() || '.bin';
+      const copiedSourcePath = path.join(sessionDir, `source_original${sourceExt}`);
+      fs.copyFileSync(resourcePath, copiedSourcePath);
+
+      db.run(
+        `INSERT INTO sessions (
+          id, name, audio_mode, status, provider_used, started_at,
+          mic_device_id, mic_device_label, system_source_id, system_source_label,
+          summary_context, ingestion_mode, source_path, source_type,
+          ended_at, duration_seconds, session_dir, audio_path,
+          transcript_path, summary_path, metadata_path,
+          error_code, error_message, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          sessionId,
+          name,
+          sourceType,
+          'processing',
+          settings.provider,
+          startedAt,
+          null,
+          null,
+          null,
+          null,
+          summaryContext,
+          'uploaded_resource',
+          copiedSourcePath,
+          sourceType,
+          null,
+          null,
+          sessionDir,
+          copiedSourcePath,
+          null,
+          null,
+          null,
+          null,
+          null,
+          startedAt,
+          startedAt,
+        ]
+      );
+
+      if (typeof persist === 'function') {
+        persist();
+      }
+      if (typeof emit === 'function') {
+        emit('session:statusChanged', { sessionId, status: 'processing' });
+      }
+
+      setTimeout(() => {
+        runProcessingForSession(sessionId);
+      }, 50);
 
       return this.getById(sessionId);
     },

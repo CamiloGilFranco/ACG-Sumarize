@@ -29,6 +29,9 @@ function runMigrations(db) {
       system_source_id TEXT,
       system_source_label TEXT,
       summary_context TEXT,
+      ingestion_mode TEXT,
+      source_path TEXT,
+      source_type TEXT,
       started_at TEXT NOT NULL,
       ended_at TEXT,
       duration_seconds INTEGER,
@@ -50,6 +53,9 @@ function runMigrations(db) {
     'ALTER TABLE sessions ADD COLUMN system_source_id TEXT',
     'ALTER TABLE sessions ADD COLUMN system_source_label TEXT',
     'ALTER TABLE sessions ADD COLUMN summary_context TEXT',
+    'ALTER TABLE sessions ADD COLUMN ingestion_mode TEXT',
+    'ALTER TABLE sessions ADD COLUMN source_path TEXT',
+    'ALTER TABLE sessions ADD COLUMN source_type TEXT',
   ];
   alterStatements.forEach((statement) => {
     try {

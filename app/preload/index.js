@@ -11,6 +11,7 @@ const api = {
   sessions: {
     list: () => ipcRenderer.invoke('sessions:list'),
     create: (payload) => ipcRenderer.invoke('sessions:create', payload),
+    createFromResource: (payload) => ipcRenderer.invoke('sessions:createFromResource', payload),
     startRecording: (sessionId) => ipcRenderer.invoke('sessions:startRecording', { sessionId }),
     pauseRecording: (sessionId) => ipcRenderer.invoke('sessions:pauseRecording', { sessionId }),
     resumeRecording: (sessionId) => ipcRenderer.invoke('sessions:resumeRecording', { sessionId }),
@@ -23,6 +24,9 @@ const api = {
     openPath: (targetPath) => ipcRenderer.invoke('sessions:openPath', { targetPath }),
     readTextFile: (targetPath) => ipcRenderer.invoke('sessions:readTextFile', { targetPath }),
     readAudioDataUrl: (targetPath) => ipcRenderer.invoke('sessions:readAudioDataUrl', { targetPath }),
+  },
+  resources: {
+    pickFile: () => ipcRenderer.invoke('resources:pickFile'),
   },
   events: {
     onSessionRecordingTick: (handler) => {

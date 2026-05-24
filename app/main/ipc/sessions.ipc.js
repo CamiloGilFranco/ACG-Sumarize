@@ -1,4 +1,4 @@
-const { shell } = require('electron');
+const { shell, dialog, BrowserWindow } = require('electron');
 const fs = require('fs');
 
 function registerSessionsIpc(ipcMain, services) {
@@ -10,6 +10,9 @@ function registerSessionsIpc(ipcMain, services) {
 
   ipcMain.handle('sessions:list', async () => sessionsService.list());
   ipcMain.handle('sessions:create', async (_event, payload) => sessionsService.create(payload));
+  ipcMain.handle('sessions:createFromResource', async (_event, payload) => {
+    return sessionsService.createFromResource(payload);
+  });
   ipcMain.handle('sessions:startRecording', async (_event, payload) => {
     return sessionsService.startRecording(payload?.sessionId);
   });
@@ -61,6 +64,25 @@ function registerSessionsIpc(ipcMain, services) {
     const extension = (targetPath.split('.').pop() || 'webm').toLowerCase();
     const mimeType = extension === 'ogg' ? 'audio/ogg' : extension === 'mp3' ? 'audio/mpeg' : 'audio/webm';
     return `data:${mimeType};base64,${buffer.toString('base64')}`;
+  });
+  ipcMain.handle('resources:pickFile', async () => {
+    const focusedWindow = BrowserWindow.getFocusedWindow() || undefined;
+    const result = await dialog.showOpenDialog(focusedWindow, {
+      properties: ['openFile'],
+      filters: [
+        { name: 'Audio y video', extensions: ['mp3', 'wav', 'm4a', 'ogg', 'webm', 'flac', 'mp4', 'mkv', 'mov'] },
+      ],
+    });
+
+    if (result.canceled || !result.filePaths?.length) {
+      return null;
+    }
+
+    const selectedPath = result.filePaths[0];
+    return {
+      path: selectedPath,
+      name: selectedPath.split(/[/\\]/).pop() || selectedPath,
+    };
   });
 }
 

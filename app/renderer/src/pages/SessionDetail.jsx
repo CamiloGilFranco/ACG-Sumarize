@@ -79,6 +79,7 @@ function SessionDetailPage() {
         <p><strong>Duracion:</strong> {session.durationSeconds || 0}s</p>
         <p><strong>Modo:</strong> {session.audioMode}</p>
         <p><strong>Proveedor:</strong> {session.providerUsed}</p>
+        {session.ingestionMode && <p><strong>Origen:</strong> {session.ingestionMode === 'uploaded_resource' ? 'Archivo cargado' : 'Captura en vivo'}</p>}
         {session.micDeviceLabel && <p><strong>Microfono:</strong> {session.micDeviceLabel}</p>}
         {session.summaryContext && <p><strong>Contexto solicitado:</strong> {session.summaryContext}</p>}
         <div className="session-actions top-gap">

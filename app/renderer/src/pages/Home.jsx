@@ -14,7 +14,7 @@ const initialSettings = {
 
 const initialSession = {
   name: '',
-  audioMode: 'mic',
+  audioMode: 'both',
   micDeviceId: '',
   micDeviceLabel: '',
   summaryContext: '',
@@ -28,9 +28,11 @@ function HomePage() {
   const [sessions, setSessions] = useState([]);
   const [showSettings, setShowSettings] = useState(false);
   const [showNewSessionModal, setShowNewSessionModal] = useState(false);
+  const [showUploadModal, setShowUploadModal] = useState(false);
   const [micDevices, setMicDevices] = useState([]);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [resourceFile, setResourceFile] = useState(null);
 
   const loadDevices = async () => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -129,6 +131,42 @@ function HomePage() {
     }
   };
 
+  const pickResource = async () => {
+    const picked = await apiClient.pickResourceFile();
+    if (!picked) {
+      return;
+    }
+    setResourceFile(picked);
+  };
+
+  const submitResourceSession = async (event) => {
+    event.preventDefault();
+    setError('');
+    setStatus('');
+    try {
+      if (!sessionForm.name.trim()) {
+        throw new Error('El nombre de sesion es requerido');
+      }
+      if (!resourceFile?.path) {
+        throw new Error('Selecciona un archivo de audio o video');
+      }
+
+      const created = await apiClient.createFromResource({
+        name: sessionForm.name,
+        resourcePath: resourceFile.path,
+        summaryContext: sessionForm.summaryContext,
+      });
+
+      setShowUploadModal(false);
+      setResourceFile(null);
+      setSessionForm((prev) => ({ ...initialSession, micDeviceId: prev.micDeviceId, micDeviceLabel: prev.micDeviceLabel }));
+      await load();
+      navigate(`/session/${created.id}/active`);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
   const removeSession = async (session) => {
     const ok = window.confirm(`Eliminar sesion "${session.name}"? Esta accion no se puede deshacer.`);
     if (!ok) return;
@@ -162,6 +200,7 @@ function HomePage() {
           <h2>Principal</h2>
           <div className="session-actions">
             <button type="button" onClick={() => setShowNewSessionModal(true)}>Nueva sesion</button>
+            <button type="button" onClick={() => setShowUploadModal(true)}>Cargar recurso</button>
             <button type="button" onClick={() => setShowSettings((v) => !v)}>
               {showSettings ? 'Cerrar configuracion' : 'Configuracion'}
             </button>
@@ -250,6 +289,43 @@ function HomePage() {
                 <button type="button" onClick={() => loadDevices().catch((e) => setError(e.message))}>Actualizar dispositivos</button>
                 <button type="button" onClick={() => setShowNewSessionModal(false)}>Cancelar</button>
                 <button type="submit">Iniciar nueva sesion</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {showUploadModal && (
+        <div className="modal-backdrop" onClick={() => setShowUploadModal(false)}>
+          <section className="modal-card" onClick={(event) => event.stopPropagation()}>
+            <h3>Cargar recurso</h3>
+            <form className="settings-form" onSubmit={submitResourceSession}>
+              <label>
+                Nombre de la sesion
+                <input type="text" value={sessionForm.name} onChange={onSessionChange('name')} />
+              </label>
+
+              <label>
+                Archivo de audio o video
+                <div className="session-actions">
+                  <button type="button" onClick={pickResource}>Seleccionar archivo</button>
+                  <span>{resourceFile?.name || 'Ningun archivo seleccionado'}</span>
+                </div>
+              </label>
+
+              <label>
+                Contexto para el resumen (opcional)
+                <textarea
+                  className="text-area"
+                  value={sessionForm.summaryContext || ''}
+                  onChange={onSessionChange('summaryContext')}
+                  placeholder="Ej: Reunion de seguimiento. Prioriza bloqueos, acuerdos y responsables."
+                />
+              </label>
+
+              <div className="session-actions">
+                <button type="button" onClick={() => setShowUploadModal(false)}>Cancelar</button>
+                <button type="submit">Procesar recurso</button>
               </div>
             </form>
           </section>

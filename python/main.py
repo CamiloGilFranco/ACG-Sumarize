@@ -170,6 +170,36 @@ def convert_audio_to_mp3(audio_path, ffmpeg_path=""):
     return target
 
 
+def extract_audio_from_video(video_path, output_dir, ffmpeg_path=""):
+    source = Path(video_path)
+    if not source.exists():
+        raise RuntimeError(f"No existe video para extraer audio: {video_path}")
+
+    ffmpeg_bin = ffmpeg_path or shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg no esta disponible para extraer audio de video")
+
+    target = Path(output_dir) / "extracted_audio.wav"
+    command = [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        str(source),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        str(target),
+    ]
+    process = subprocess.run(command, capture_output=True, text=True)
+    if process.returncode != 0:
+        raise RuntimeError(f"ffmpeg fallo al extraer audio: {process.stderr.strip()}")
+    if not target.exists() or target.stat().st_size == 0:
+        raise RuntimeError("Extraccion de audio de video incompleta")
+    return target
+
+
 def transcribe_with_chunking(audio_path, api_key, model, language, session_dir, ffmpeg_path=""):
     source = Path(audio_path)
     if not source.exists():
@@ -312,9 +342,14 @@ def run_postprocess(args):
         raise ValueError(f"Proveedor no soportado todavia en pipeline real: {args.provider}")
 
     original_audio_path = args.audio_path
+    transcription_input_path = original_audio_path
+
+    if args.source_type == "video":
+        extracted = extract_audio_from_video(args.source_path or args.audio_path, args.session_dir, ffmpeg_path=args.ffmpeg_path)
+        transcription_input_path = str(extracted)
 
     transcript_text = transcribe_with_chunking(
-        audio_path=args.audio_path,
+        audio_path=transcription_input_path,
         api_key=args.api_key,
         model=args.transcription_model,
         language=args.language,
@@ -344,11 +379,15 @@ def run_postprocess(args):
     conversion_status = "not_attempted"
     conversion_warning = ""
     try:
-        mp3_path = convert_audio_to_mp3(original_audio_path, ffmpeg_path=args.ffmpeg_path)
+        mp3_source = transcription_input_path if args.source_type == "video" else original_audio_path
+        mp3_path = convert_audio_to_mp3(mp3_source, ffmpeg_path=args.ffmpeg_path)
         final_audio_path = str(mp3_path)
         conversion_status = "converted"
         try:
-            Path(original_audio_path).unlink(missing_ok=True)
+            if args.source_type != "video":
+                Path(original_audio_path).unlink(missing_ok=True)
+            if args.source_type == "video":
+                Path(transcription_input_path).unlink(missing_ok=True)
         except OSError as delete_error:
             conversion_warning = f"No se pudo borrar audio original: {delete_error}"
     except Exception as conversion_error:
@@ -362,6 +401,10 @@ def run_postprocess(args):
                 "provider": args.provider,
                 "audioPath": final_audio_path,
                 "originalAudioPath": original_audio_path,
+                "transcriptionInputPath": transcription_input_path,
+                "sourcePath": args.source_path,
+                "sourceType": args.source_type,
+                "ingestionMode": args.ingestion_mode,
                 "audioConversionStatus": conversion_status,
                 "audioConversionWarning": conversion_warning,
                 "language": args.language,
@@ -397,6 +440,9 @@ def main():
     parser.add_argument("--session-name", required=True)
     parser.add_argument("--provider", default="openai")
     parser.add_argument("--audio-path", default="")
+    parser.add_argument("--source-path", default="")
+    parser.add_argument("--source-type", default="audio")
+    parser.add_argument("--ingestion-mode", default="live_capture")
     parser.add_argument("--api-key", default="")
     parser.add_argument("--language", default="es")
     parser.add_argument("--transcription-model", default="whisper-1")

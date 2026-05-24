@@ -79,6 +79,7 @@ function SessionDetailPage() {
         <p><strong>Duracion:</strong> {session.durationSeconds || 0}s</p>
         <p><strong>Modo:</strong> {session.audioMode}</p>
         <p><strong>Proveedor:</strong> {session.providerUsed}</p>
+        {session.micDeviceLabel && <p><strong>Microfono:</strong> {session.micDeviceLabel}</p>}
         <div className="session-actions top-gap">
           <button type="button" onClick={() => navigate('/')}>Volver al inicio</button>
           <button type="button" onClick={() => apiClient.openPath(session.sessionDir)}>Abrir carpeta</button>

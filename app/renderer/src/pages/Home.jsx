@@ -12,7 +12,12 @@ const initialSettings = {
   summaryModel: 'gpt-4o-mini',
 };
 
-const initialSession = { name: '', audioMode: 'mic' };
+const initialSession = {
+  name: '',
+  audioMode: 'mic',
+  micDeviceId: '',
+  micDeviceLabel: '',
+};
 
 function HomePage() {
   const navigate = useNavigate();
@@ -21,8 +26,25 @@ function HomePage() {
   const [sessionForm, setSessionForm] = useState(initialSession);
   const [sessions, setSessions] = useState([]);
   const [showSettings, setShowSettings] = useState(false);
+  const [micDevices, setMicDevices] = useState([]);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+
+  const loadDevices = async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    stream.getTracks().forEach((track) => track.stop());
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const mics = devices
+      .filter((item) => item.kind === 'audioinput')
+      .map((item) => ({ id: item.deviceId, label: item.label || `Mic ${item.deviceId.slice(0, 6)}` }));
+    setMicDevices(mics);
+
+    setSessionForm((prev) => ({
+      ...prev,
+      micDeviceId: prev.micDeviceId || mics[0]?.id || '',
+      micDeviceLabel: prev.micDeviceLabel || mics[0]?.label || '',
+    }));
+  };
 
   const load = async () => {
     const [existing, defaults, list] = await Promise.all([
@@ -48,7 +70,7 @@ function HomePage() {
   };
 
   useEffect(() => {
-    load().catch((e) => setError(e.message));
+    Promise.all([load(), loadDevices()]).catch((e) => setError(e.message));
   }, []);
 
   const isCloud = form.provider === 'openai' || form.provider === 'anthropic';
@@ -56,6 +78,15 @@ function HomePage() {
   const onChange = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
   const onSessionChange = (key) => (event) =>
     setSessionForm((prev) => ({ ...prev, [key]: event.target.value }));
+
+  const onMicChange = (event) => {
+    const selected = micDevices.find((item) => item.id === event.target.value);
+    setSessionForm((prev) => ({
+      ...prev,
+      micDeviceId: selected?.id || '',
+      micDeviceLabel: selected?.label || '',
+    }));
+  };
 
   const saveSettings = async (event) => {
     event.preventDefault();
@@ -77,7 +108,13 @@ function HomePage() {
     setError('');
     setStatus('');
     try {
-      await startCapture(sessionForm.audioMode);
+      if ((sessionForm.audioMode === 'mic' || sessionForm.audioMode === 'both') && !sessionForm.micDeviceId) {
+        throw new Error('Selecciona un microfono para iniciar la sesion');
+      }
+      await startCapture({
+        audioMode: sessionForm.audioMode,
+        micDeviceId: sessionForm.micDeviceId,
+      });
       const created = await apiClient.createSession(sessionForm);
       await apiClient.startRecording(created.id);
       setSessionForm(initialSession);
@@ -144,6 +181,20 @@ function HomePage() {
           <form className="settings-form" onSubmit={startSession}>
             <label>Nombre de la sesion<input type="text" value={sessionForm.name} onChange={onSessionChange('name')} /></label>
             <label>Fuente de audio<select value={sessionForm.audioMode} onChange={onSessionChange('audioMode')}><option value="mic">Solo microfono</option><option value="system">Solo sistema</option><option value="both">Microfono + sistema</option></select></label>
+            {(sessionForm.audioMode === 'mic' || sessionForm.audioMode === 'both') && (
+              <label>
+                Microfono
+                <select value={sessionForm.micDeviceId} onChange={onMicChange}>
+                  {micDevices.map((device) => (
+                    <option key={device.id} value={device.id}>{device.label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {(sessionForm.audioMode === 'system' || sessionForm.audioMode === 'both') && (
+              <p className="hint">El audio del sistema se captura automaticamente por loopback.</p>
+            )}
+            <button type="button" onClick={() => loadDevices().catch((e) => setError(e.message))}>Actualizar dispositivos</button>
             <button type="submit">Iniciar nueva sesion</button>
           </form>
 

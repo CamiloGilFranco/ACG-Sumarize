@@ -169,7 +169,9 @@ function getRecorderOptions() {
   return null;
 }
 
-export async function startCapture(audioMode) {
+export async function startCapture(options) {
+  const audioMode = options?.audioMode || 'mic';
+  const micDeviceId = options?.micDeviceId || '';
   mediaChunks = [];
   currentLevel = 0;
   captureMode = audioMode;
@@ -193,6 +195,7 @@ export async function startCapture(audioMode) {
 
   const micConstraints = {
     audio: {
+      ...(micDeviceId ? { deviceId: { exact: micDeviceId } } : {}),
       echoCancellation: true,
       noiseSuppression: true,
       autoGainControl: true,
@@ -258,9 +261,9 @@ export async function startCapture(audioMode) {
     levelStream = combined.stream;
   }
 
-  const options = getRecorderOptions();
-  mediaRecorder = options ? new MediaRecorder(stream, options) : new MediaRecorder(stream);
-  mimeType = mediaRecorder.mimeType || options?.mimeType || 'audio/webm';
+  const recorderOptions = getRecorderOptions();
+  mediaRecorder = recorderOptions ? new MediaRecorder(stream, recorderOptions) : new MediaRecorder(stream);
+  mimeType = mediaRecorder.mimeType || recorderOptions?.mimeType || 'audio/webm';
   mediaRecorder.ondataavailable = (event) => {
     if (event.data && event.data.size > 0) {
       mediaChunks.push(event.data);

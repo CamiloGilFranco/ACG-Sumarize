@@ -53,6 +53,10 @@ function mapSession(row) {
     audioMode: row.audio_mode,
     status: row.status,
     providerUsed: row.provider_used,
+    micDeviceId: row.mic_device_id,
+    micDeviceLabel: row.mic_device_label,
+    systemSourceId: row.system_source_id,
+    systemSourceLabel: row.system_source_label,
     startedAt: row.started_at,
     endedAt: row.ended_at,
     durationSeconds: row.duration_seconds,
@@ -194,6 +198,10 @@ function createSessionsService(options) {
     create(payload) {
       const name = payload?.name?.trim();
       const audioMode = payload?.audioMode;
+      const micDeviceId = payload?.micDeviceId || null;
+      const micDeviceLabel = payload?.micDeviceLabel || null;
+      const systemSourceId = payload?.systemSourceId || null;
+      const systemSourceLabel = payload?.systemSourceLabel || null;
 
       if (!name || name.length < 3 || name.length > 120) {
         throw new Error('El nombre de sesion debe tener entre 3 y 120 caracteres');
@@ -218,10 +226,11 @@ function createSessionsService(options) {
       db.run(
         `INSERT INTO sessions (
           id, name, audio_mode, status, provider_used, started_at,
+          mic_device_id, mic_device_label, system_source_id, system_source_label,
           ended_at, duration_seconds, session_dir, audio_path,
           transcript_path, summary_path, metadata_path,
           error_code, error_message, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           sessionId,
           name,
@@ -229,6 +238,10 @@ function createSessionsService(options) {
           'created',
           settings.provider,
           startedAt,
+          micDeviceId,
+          micDeviceLabel,
+          systemSourceId,
+          systemSourceLabel,
           null,
           null,
           sessionDir,

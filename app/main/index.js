@@ -62,18 +62,22 @@ app.whenReady().then(async () => {
   session.defaultSession.setDisplayMediaRequestHandler(
     async (_request, callback) => {
       const sources = await desktopCapturer.getSources({
-        types: ['screen'],
+        types: ['screen', 'window'],
         thumbnailSize: { width: 1, height: 1 },
       });
+      const selected = sources[0];
+
+      if (!selected) {
+        callback({ audio: 'loopback' });
+        return;
+      }
 
       callback({
-        video: sources[0],
+        video: selected,
         audio: 'loopback',
       });
     },
-    {
-      useSystemPicker: true,
-    }
+    {}
   );
 
   const userDataPath = app.getPath('userData');

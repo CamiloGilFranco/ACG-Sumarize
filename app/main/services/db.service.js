@@ -24,6 +24,10 @@ function runMigrations(db) {
       audio_mode TEXT NOT NULL,
       status TEXT NOT NULL,
       provider_used TEXT NOT NULL,
+      mic_device_id TEXT,
+      mic_device_label TEXT,
+      system_source_id TEXT,
+      system_source_label TEXT,
       started_at TEXT NOT NULL,
       ended_at TEXT,
       duration_seconds INTEGER,
@@ -38,6 +42,19 @@ function runMigrations(db) {
       updated_at TEXT NOT NULL
     );
   `);
+
+  const alterStatements = [
+    'ALTER TABLE sessions ADD COLUMN mic_device_id TEXT',
+    'ALTER TABLE sessions ADD COLUMN mic_device_label TEXT',
+    'ALTER TABLE sessions ADD COLUMN system_source_id TEXT',
+    'ALTER TABLE sessions ADD COLUMN system_source_label TEXT',
+  ];
+  alterStatements.forEach((statement) => {
+    try {
+      db.run(statement);
+    } catch (_error) {
+    }
+  });
 }
 
 function getWasmPath() {

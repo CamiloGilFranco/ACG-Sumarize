@@ -154,8 +154,17 @@ function createSessionsService(options) {
 
       const updateAt = nowIso();
       db.run(
-        'UPDATE sessions SET status = ?, transcript_path = ?, summary_path = ?, metadata_path = ?, error_message = ?, updated_at = ? WHERE id = ?',
-        ['completed', output.transcriptPath, output.summaryPath, output.metadataPath, null, updateAt, sessionId]
+        'UPDATE sessions SET status = ?, audio_path = ?, transcript_path = ?, summary_path = ?, metadata_path = ?, error_message = ?, updated_at = ? WHERE id = ?',
+        [
+          'completed',
+          output.audioPath || current.audioPath,
+          output.transcriptPath,
+          output.summaryPath,
+          output.metadataPath,
+          output.audioConversionWarning || null,
+          updateAt,
+          sessionId,
+        ]
       );
 
       if (typeof persist === 'function') {

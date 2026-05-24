@@ -158,7 +158,7 @@ def transcribe_with_chunking(audio_path, api_key, model, language, session_dir, 
     return "\n\n".join(transcript_parts).strip()
 
 
-def openai_summarize(transcript_text, api_key, model):
+def openai_summarize(transcript_text, api_key, model, summary_context=""):
     if not api_key:
         raise ValueError("Falta API key de OpenAI para resumir")
 
@@ -167,6 +167,7 @@ def openai_summarize(transcript_text, api_key, model):
     )
     user_prompt = (
         "Genera un resumen con estas secciones exactas en markdown:\n"
+        "## Resumen general\n"
         "## Objetivos\n"
         "## Temas tratados\n"
         "## Problematicas\n"
@@ -175,6 +176,13 @@ def openai_summarize(transcript_text, api_key, model):
         "Si una seccion no aparece en la conversacion, escribe 'No identificado en la conversacion'.\n\n"
         f"Transcripcion:\n{transcript_text}"
     )
+
+    if summary_context and summary_context.strip():
+        user_prompt += (
+            "\n\nContexto y expectativas del usuario para el resumen:\n"
+            f"{summary_context.strip()}\n"
+            "Prioriza este contexto sin inventar datos no presentes en la transcripcion."
+        )
 
     body = json.dumps(
         {
@@ -278,6 +286,7 @@ def run_postprocess(args):
         transcript_text=transcript_text,
         api_key=args.api_key,
         model=args.summary_model,
+        summary_context=args.summary_context,
     )
 
     transcript_path.write_text(
@@ -301,6 +310,7 @@ def run_postprocess(args):
                 "language": args.language,
                 "transcriptionModel": args.transcription_model,
                 "summaryModel": args.summary_model,
+                "summaryContext": args.summary_context,
             },
             ensure_ascii=True,
             indent=2,
@@ -331,6 +341,7 @@ def main():
     parser.add_argument("--language", default="es")
     parser.add_argument("--transcription-model", default="whisper-1")
     parser.add_argument("--summary-model", default="gpt-4o-mini")
+    parser.add_argument("--summary-context", default="")
     parser.add_argument("--ffmpeg-path", default="")
     args = parser.parse_args()
 

@@ -17,6 +17,7 @@ const initialSession = {
   audioMode: 'mic',
   micDeviceId: '',
   micDeviceLabel: '',
+  summaryContext: '',
 };
 
 function HomePage() {
@@ -26,6 +27,7 @@ function HomePage() {
   const [sessionForm, setSessionForm] = useState(initialSession);
   const [sessions, setSessions] = useState([]);
   const [showSettings, setShowSettings] = useState(false);
+  const [showNewSessionModal, setShowNewSessionModal] = useState(false);
   const [micDevices, setMicDevices] = useState([]);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -117,7 +119,8 @@ function HomePage() {
       });
       const created = await apiClient.createSession(sessionForm);
       await apiClient.startRecording(created.id);
-      setSessionForm(initialSession);
+      setSessionForm((prev) => ({ ...initialSession, micDeviceId: prev.micDeviceId, micDeviceLabel: prev.micDeviceLabel }));
+      setShowNewSessionModal(false);
       await load();
       navigate(`/session/${created.id}/active`);
     } catch (e) {
@@ -158,6 +161,7 @@ function HomePage() {
         <section className="card">
           <h2>Principal</h2>
           <div className="session-actions">
+            <button type="button" onClick={() => setShowNewSessionModal(true)}>Nueva sesion</button>
             <button type="button" onClick={() => setShowSettings((v) => !v)}>
               {showSettings ? 'Cerrar configuracion' : 'Configuracion'}
             </button>
@@ -174,29 +178,6 @@ function HomePage() {
               <button type="submit">Guardar cambios</button>
             </form>
           )}
-
-          <hr className="divider" />
-
-          <h3>Nueva sesion</h3>
-          <form className="settings-form" onSubmit={startSession}>
-            <label>Nombre de la sesion<input type="text" value={sessionForm.name} onChange={onSessionChange('name')} /></label>
-            <label>Fuente de audio<select value={sessionForm.audioMode} onChange={onSessionChange('audioMode')}><option value="mic">Solo microfono</option><option value="system">Solo sistema</option><option value="both">Microfono + sistema</option></select></label>
-            {(sessionForm.audioMode === 'mic' || sessionForm.audioMode === 'both') && (
-              <label>
-                Microfono
-                <select value={sessionForm.micDeviceId} onChange={onMicChange}>
-                  {micDevices.map((device) => (
-                    <option key={device.id} value={device.id}>{device.label}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {(sessionForm.audioMode === 'system' || sessionForm.audioMode === 'both') && (
-              <p className="hint">El audio del sistema se captura automaticamente por loopback.</p>
-            )}
-            <button type="button" onClick={() => loadDevices().catch((e) => setError(e.message))}>Actualizar dispositivos</button>
-            <button type="submit">Iniciar nueva sesion</button>
-          </form>
 
           <hr className="divider" />
 
@@ -234,6 +215,45 @@ function HomePage() {
             ))}
           </div>
         </section>
+      )}
+
+      {showNewSessionModal && (
+        <div className="modal-backdrop" onClick={() => setShowNewSessionModal(false)}>
+          <section className="modal-card" onClick={(event) => event.stopPropagation()}>
+            <h3>Nueva sesion</h3>
+            <form className="settings-form" onSubmit={startSession}>
+              <label>Nombre de la sesion<input type="text" value={sessionForm.name} onChange={onSessionChange('name')} /></label>
+              <label>Fuente de audio<select value={sessionForm.audioMode} onChange={onSessionChange('audioMode')}><option value="mic">Solo microfono</option><option value="system">Solo sistema</option><option value="both">Microfono + sistema</option></select></label>
+              {(sessionForm.audioMode === 'mic' || sessionForm.audioMode === 'both') && (
+                <label>
+                  Microfono
+                  <select value={sessionForm.micDeviceId} onChange={onMicChange}>
+                    {micDevices.map((device) => (
+                      <option key={device.id} value={device.id}>{device.label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {(sessionForm.audioMode === 'system' || sessionForm.audioMode === 'both') && (
+                <p className="hint">El audio del sistema se captura automaticamente por loopback.</p>
+              )}
+              <label>
+                Contexto para el resumen (opcional)
+                <textarea
+                  className="text-area"
+                  value={sessionForm.summaryContext || ''}
+                  onChange={onSessionChange('summaryContext')}
+                  placeholder="Ej: Reunion de seguimiento. Prioriza bloqueos, acuerdos y responsables."
+                />
+              </label>
+              <div className="session-actions">
+                <button type="button" onClick={() => loadDevices().catch((e) => setError(e.message))}>Actualizar dispositivos</button>
+                <button type="button" onClick={() => setShowNewSessionModal(false)}>Cancelar</button>
+                <button type="submit">Iniciar nueva sesion</button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
     </main>
   );

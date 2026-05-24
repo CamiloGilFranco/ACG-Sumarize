@@ -150,6 +150,7 @@ function ActiveSessionPage() {
         <p><strong>Modo:</strong> {session.audioMode}</p>
         <p><strong>Proveedor:</strong> {session.providerUsed}</p>
         {session.micDeviceLabel && <p><strong>Microfono:</strong> {session.micDeviceLabel}</p>}
+        {session.summaryContext && <p><strong>Contexto:</strong> {session.summaryContext}</p>}
         <p><strong>Duracion:</strong> {(session.status === 'recording' || session.status === 'paused') ? elapsed : session.durationSeconds || 0}s</p>
         <div className="mute-panel">
           <h3>Entradas de audio</h3>

@@ -57,6 +57,8 @@ function createProcessManagerService(options = {}) {
         payload.transcriptionModel || 'whisper-1',
         '--summary-model',
         payload.summaryModel || 'gpt-4o-mini',
+        '--summary-context',
+        payload.summaryContext || '',
         '--ffmpeg-path',
         payload.ffmpegPath || ffmpegStatic || '',
       ];

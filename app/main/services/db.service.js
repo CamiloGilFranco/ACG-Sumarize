@@ -28,6 +28,7 @@ function runMigrations(db) {
       mic_device_label TEXT,
       system_source_id TEXT,
       system_source_label TEXT,
+      summary_context TEXT,
       started_at TEXT NOT NULL,
       ended_at TEXT,
       duration_seconds INTEGER,
@@ -48,6 +49,7 @@ function runMigrations(db) {
     'ALTER TABLE sessions ADD COLUMN mic_device_label TEXT',
     'ALTER TABLE sessions ADD COLUMN system_source_id TEXT',
     'ALTER TABLE sessions ADD COLUMN system_source_label TEXT',
+    'ALTER TABLE sessions ADD COLUMN summary_context TEXT',
   ];
   alterStatements.forEach((statement) => {
     try {

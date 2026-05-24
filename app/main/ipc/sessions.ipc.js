@@ -1,4 +1,5 @@
 const { shell } = require('electron');
+const fs = require('fs');
 
 function registerSessionsIpc(ipcMain, services) {
   const sessionsService = services?.sessions;
@@ -11,6 +12,12 @@ function registerSessionsIpc(ipcMain, services) {
   ipcMain.handle('sessions:create', async (_event, payload) => sessionsService.create(payload));
   ipcMain.handle('sessions:startRecording', async (_event, payload) => {
     return sessionsService.startRecording(payload?.sessionId);
+  });
+  ipcMain.handle('sessions:pauseRecording', async (_event, payload) => {
+    return sessionsService.pauseRecording(payload?.sessionId);
+  });
+  ipcMain.handle('sessions:resumeRecording', async (_event, payload) => {
+    return sessionsService.resumeRecording(payload?.sessionId);
   });
   ipcMain.handle('sessions:stopRecording', async (_event, payload) => {
     return sessionsService.stopRecording(payload?.sessionId);
@@ -27,6 +34,9 @@ function registerSessionsIpc(ipcMain, services) {
   ipcMain.handle('sessions:delete', async (_event, payload) => {
     return sessionsService.deleteSession(payload?.sessionId);
   });
+  ipcMain.handle('sessions:cancel', async (_event, payload) => {
+    return sessionsService.cancelSession(payload?.sessionId);
+  });
   ipcMain.handle('sessions:openPath', async (_event, payload) => {
     const targetPath = payload?.targetPath;
     if (!targetPath) {
@@ -34,6 +44,23 @@ function registerSessionsIpc(ipcMain, services) {
     }
     const result = await shell.openPath(targetPath);
     return { ok: result === '', message: result };
+  });
+  ipcMain.handle('sessions:readTextFile', async (_event, payload) => {
+    const targetPath = payload?.targetPath;
+    if (!targetPath) {
+      throw new Error('targetPath requerido');
+    }
+    return fs.readFileSync(targetPath, 'utf-8');
+  });
+  ipcMain.handle('sessions:readAudioDataUrl', async (_event, payload) => {
+    const targetPath = payload?.targetPath;
+    if (!targetPath) {
+      throw new Error('targetPath requerido');
+    }
+    const buffer = fs.readFileSync(targetPath);
+    const extension = (targetPath.split('.').pop() || 'webm').toLowerCase();
+    const mimeType = extension === 'ogg' ? 'audio/ogg' : extension === 'mp3' ? 'audio/mpeg' : 'audio/webm';
+    return `data:${mimeType};base64,${buffer.toString('base64')}`;
   });
 }
 

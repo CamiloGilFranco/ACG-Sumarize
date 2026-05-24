@@ -76,6 +76,46 @@ function createSessionsService(options) {
   const emit = options?.emit;
   const activeRecordings = new Map();
 
+  const getElapsedSeconds = (recordingState) => {
+    if (!recordingState) return 0;
+    const nowMs = Date.now();
+    const pausedMs = recordingState.pausedDurationMs || 0;
+    const currentPauseMs = recordingState.pauseStartedAtMs
+      ? nowMs - recordingState.pauseStartedAtMs
+      : 0;
+    const elapsedMs = nowMs - recordingState.startedAtMs - pausedMs - currentPauseMs;
+    return Math.max(0, Math.floor(elapsedMs / 1000));
+  };
+
+  const stopTickInterval = (sessionId) => {
+    const state = activeRecordings.get(sessionId);
+    if (state?.tickInterval) {
+      clearInterval(state.tickInterval);
+      state.tickInterval = null;
+    }
+  };
+
+  const startTickInterval = (sessionId) => {
+    stopTickInterval(sessionId);
+    const tickInterval = setInterval(() => {
+      const current = api.getById(sessionId);
+      if (!current || (current.status !== 'recording' && current.status !== 'paused')) {
+        stopTickInterval(sessionId);
+        return;
+      }
+
+      const state = activeRecordings.get(sessionId);
+      const elapsed = getElapsedSeconds(state);
+
+      if (typeof emit === 'function') {
+        emit('session:recordingTick', { sessionId, elapsedSeconds: elapsed, status: current.status });
+      }
+    }, 1000);
+
+    const state = activeRecordings.get(sessionId) || {};
+    activeRecordings.set(sessionId, { ...state, tickInterval });
+  };
+
   const runProcessingForSession = async (sessionId) => {
     const current = (api.getById && api.getById(sessionId)) || null;
     if (!current || current.status !== 'processing') {
@@ -219,28 +259,20 @@ function createSessionsService(options) {
       if (session.status === 'recording') {
         return session;
       }
+      if (session.status === 'paused') {
+        return this.resumeRecording(sessionId);
+      }
 
       const now = nowIso();
       db.run('UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?', ['recording', now, sessionId]);
 
-      const tickInterval = setInterval(() => {
-        const current = this.getById(sessionId);
-        if (!current || current.status !== 'recording') {
-          clearInterval(tickInterval);
-          return;
-        }
-
-        const elapsed = Math.max(
-          0,
-          Math.floor((Date.now() - new Date(current.startedAt).getTime()) / 1000)
-        );
-
-        if (typeof emit === 'function') {
-          emit('session:recordingTick', { sessionId, elapsedSeconds: elapsed });
-        }
-      }, 1000);
-
-      activeRecordings.set(sessionId, { startedAt: now, tickInterval });
+      activeRecordings.set(sessionId, {
+        startedAtMs: new Date(session.startedAt).getTime(),
+        pausedDurationMs: 0,
+        pauseStartedAtMs: null,
+        tickInterval: null,
+      });
+      startTickInterval(sessionId);
 
       if (typeof persist === 'function') {
         persist();
@@ -253,27 +285,77 @@ function createSessionsService(options) {
       return updated;
     },
 
+    pauseRecording(sessionId) {
+      const session = this.getById(sessionId);
+      if (!session) {
+        throw new Error('Sesion no encontrada');
+      }
+      if (session.status !== 'recording') {
+        throw new Error('Solo se puede pausar una sesion en grabacion');
+      }
+
+      const state = activeRecordings.get(sessionId);
+      if (state && !state.pauseStartedAtMs) {
+        state.pauseStartedAtMs = Date.now();
+      }
+
+      const now = nowIso();
+      db.run('UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?', ['paused', now, sessionId]);
+      if (typeof persist === 'function') {
+        persist();
+      }
+      if (typeof emit === 'function') {
+        emit('session:statusChanged', { sessionId, status: 'paused' });
+      }
+      return this.getById(sessionId);
+    },
+
+    resumeRecording(sessionId) {
+      const session = this.getById(sessionId);
+      if (!session) {
+        throw new Error('Sesion no encontrada');
+      }
+      if (session.status !== 'paused') {
+        throw new Error('Solo se puede reanudar una sesion pausada');
+      }
+
+      const state = activeRecordings.get(sessionId);
+      if (state?.pauseStartedAtMs) {
+        state.pausedDurationMs += Date.now() - state.pauseStartedAtMs;
+        state.pauseStartedAtMs = null;
+      }
+
+      const now = nowIso();
+      db.run('UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?', ['recording', now, sessionId]);
+      if (typeof persist === 'function') {
+        persist();
+      }
+      if (typeof emit === 'function') {
+        emit('session:statusChanged', { sessionId, status: 'recording' });
+      }
+      return this.getById(sessionId);
+    },
+
     stopRecording(sessionId) {
       const session = this.getById(sessionId);
       if (!session) {
         throw new Error('Sesion no encontrada');
       }
 
-      if (session.status !== 'recording') {
-        throw new Error('La sesion no esta en grabacion');
+      if (session.status !== 'recording' && session.status !== 'paused') {
+        throw new Error('La sesion no esta en grabacion o pausa');
       }
 
       const active = activeRecordings.get(sessionId);
-      if (active?.tickInterval) {
-        clearInterval(active.tickInterval);
+      if (active?.pauseStartedAtMs) {
+        active.pausedDurationMs += Date.now() - active.pauseStartedAtMs;
+        active.pauseStartedAtMs = null;
       }
+      stopTickInterval(sessionId);
       activeRecordings.delete(sessionId);
 
       const endedAt = nowIso();
-      const durationSeconds = Math.max(
-        1,
-        Math.floor((Date.now() - new Date(session.startedAt).getTime()) / 1000)
-      );
+      const durationSeconds = Math.max(1, getElapsedSeconds(active));
 
       db.run(
         'UPDATE sessions SET status = ?, ended_at = ?, duration_seconds = ?, updated_at = ? WHERE id = ?',
@@ -328,8 +410,8 @@ function createSessionsService(options) {
         throw new Error('Sesion no encontrada');
       }
 
-      if (session.status === 'recording') {
-        throw new Error('No se puede eliminar una sesion en grabacion activa');
+      if (session.status === 'recording' || session.status === 'paused') {
+        throw new Error('No se puede eliminar una sesion activa. Usa cancelar sesion.');
       }
 
       const active = activeRecordings.get(sessionId);
@@ -350,6 +432,31 @@ function createSessionsService(options) {
 
       if (typeof emit === 'function') {
         emit('session:statusChanged', { sessionId, status: 'deleted' });
+      }
+
+      return { ok: true };
+    },
+
+    cancelSession(sessionId) {
+      const session = this.getById(sessionId);
+      if (!session) {
+        throw new Error('Sesion no encontrada');
+      }
+
+      stopTickInterval(sessionId);
+      activeRecordings.delete(sessionId);
+
+      if (session.sessionDir && fs.existsSync(session.sessionDir)) {
+        fs.rmSync(session.sessionDir, { recursive: true, force: true });
+      }
+
+      db.run('DELETE FROM sessions WHERE id = ?', [sessionId]);
+
+      if (typeof persist === 'function') {
+        persist();
+      }
+      if (typeof emit === 'function') {
+        emit('session:statusChanged', { sessionId, status: 'cancelled' });
       }
 
       return { ok: true };

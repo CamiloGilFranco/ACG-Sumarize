@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
 import { cancelCapture, startCapture } from '../services/recordingService';
+import Icon from '../components/Icon';
+import StatusBadge from '../components/StatusBadge';
 
 const initialSettings = {
   provider: 'openai',
@@ -20,6 +22,68 @@ const initialSession = {
   summaryContext: '',
 };
 
+const ACTIVE_STATUSES = new Set(['recording', 'paused', 'processing']);
+
+function InlineBanner({ error, status }) {
+  if (!error && !status) return null;
+  return (
+    <>
+      {error && (
+        <p className="banner banner-error">
+          <Icon name="alert" size={16} />
+          {error}
+        </p>
+      )}
+      {status && (
+        <p className="banner banner-success">
+          <Icon name="check" size={16} />
+          {status}
+        </p>
+      )}
+    </>
+  );
+}
+
+function SettingsFields({ form, isCloud, onChange, apiKeyOptional }) {
+  return (
+    <>
+      <label>
+        Proveedor
+        <select value={form.provider} onChange={onChange('provider')}>
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="ollama">Ollama</option>
+          <option value="custom">Custom</option>
+        </select>
+      </label>
+      {isCloud && (
+        <label>
+          {apiKeyOptional ? 'API key (opcional si ya existe)' : 'API key'}
+          <input type="password" value={form.apiKey} onChange={onChange('apiKey')} autoComplete="off" />
+        </label>
+      )}
+      <label>
+        Directorio de salida
+        <input type="text" value={form.outputDir} onChange={onChange('outputDir')} />
+      </label>
+      <div className="form-grid-2">
+        <label>
+          Idioma
+          <input type="text" value={form.language} onChange={onChange('language')} />
+        </label>
+        <label>
+          Modelo transcripción
+          <input type="text" value={form.transcriptionModel} onChange={onChange('transcriptionModel')} />
+        </label>
+      </div>
+      <label>
+        Modelo resumen
+        <input type="text" value={form.summaryModel} onChange={onChange('summaryModel')} />
+      </label>
+    </>
+  );
+}
+
 function HomePage() {
   const navigate = useNavigate();
   const [settings, setSettings] = useState(null);
@@ -33,6 +97,7 @@ function HomePage() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [resourceFile, setResourceFile] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   const loadDevices = async () => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -74,7 +139,9 @@ function HomePage() {
   };
 
   useEffect(() => {
-    Promise.all([load(), loadDevices()]).catch((e) => setError(e.message));
+    Promise.all([load(), loadDevices()])
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
   }, []);
 
   const isCloud = form.provider === 'openai' || form.provider === 'anthropic';
@@ -101,7 +168,7 @@ function HomePage() {
       const saved = await apiClient.saveSettings(form);
       setSettings(saved);
       setShowSettings(false);
-      setStatus('Configuracion guardada correctamente.');
+      setStatus('Configuración guardada correctamente.');
     } catch (e) {
       setError(e.message);
     }
@@ -113,7 +180,7 @@ function HomePage() {
     setStatus('');
     try {
       if ((sessionForm.audioMode === 'mic' || sessionForm.audioMode === 'both') && !sessionForm.micDeviceId) {
-        throw new Error('Selecciona un microfono para iniciar la sesion');
+        throw new Error('Selecciona un micrófono para iniciar la sesión');
       }
       await startCapture({
         audioMode: sessionForm.audioMode,
@@ -145,7 +212,7 @@ function HomePage() {
     setStatus('');
     try {
       if (!sessionForm.name.trim()) {
-        throw new Error('El nombre de sesion es requerido');
+        throw new Error('El nombre de sesión es requerido');
       }
       if (!resourceFile?.path) {
         throw new Error('Selecciona un archivo de audio o video');
@@ -168,104 +235,213 @@ function HomePage() {
   };
 
   const removeSession = async (session) => {
-    const ok = window.confirm(`Eliminar sesion "${session.name}"? Esta accion no se puede deshacer.`);
+    const ok = window.confirm(`Eliminar sesión "${session.name}"? Esta acción no se puede deshacer.`);
     if (!ok) return;
     await apiClient.deleteSession(session.id);
     await load();
   };
 
+  const openSettingsModal = () => {
+    setError('');
+    setStatus('');
+    setShowSettings(true);
+  };
+  const closeSettingsModal = () => {
+    setError('');
+    setStatus('');
+    setShowSettings(false);
+  };
+
+  const openNewSessionModal = () => {
+    setError('');
+    setStatus('');
+    setShowNewSessionModal(true);
+  };
+  const closeNewSessionModal = () => {
+    setError('');
+    setStatus('');
+    setShowNewSessionModal(false);
+  };
+
+  const openUploadModal = () => {
+    setError('');
+    setStatus('');
+    setShowUploadModal(true);
+  };
+  const closeUploadModal = () => {
+    setError('');
+    setStatus('');
+    setShowUploadModal(false);
+  };
+
+  const isModalOpen = showSettings || showNewSessionModal || showUploadModal;
+
   return (
     <main className="app-shell">
-      <h1>CallWhisper</h1>
-      {error && <p className="error">{error}</p>}
-      {status && <p className="ok">{status}</p>}
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">CW</div>
+          <div className="brand-text">
+            <h1>CallWhisper</h1>
+            <p className="brand-sub">Graba, transcribe y resume tus reuniones</p>
+          </div>
+        </div>
+        {settings && (
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn btn-icon"
+              title="Configuración"
+              aria-label="Configuración"
+              onClick={openSettingsModal}
+            >
+              <Icon name="gear" />
+            </button>
+          </div>
+        )}
+      </header>
 
-      {!settings && (
-        <section className="card">
-          <h2>Configuracion inicial</h2>
+      {!isModalOpen && <InlineBanner error={error} status={status} />}
+
+      {loading && (
+        <div className="loading-row">
+          <span className="spinner" />
+          Cargando…
+        </div>
+      )}
+
+      {!loading && !settings && (
+        <section className="card onboarding-card">
+          <div className="card-header">
+            <h2>Configuración inicial</h2>
+            <p className="lead">Conecta un proveedor de transcripción para empezar a grabar reuniones.</p>
+          </div>
           <form className="settings-form" onSubmit={saveSettings}>
-            <label>Proveedor<select value={form.provider} onChange={onChange('provider')}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="ollama">Ollama</option><option value="custom">Custom</option></select></label>
-            {isCloud && <label>API key<input type="password" value={form.apiKey} onChange={onChange('apiKey')} /></label>}
-            <label>Directorio de salida<input type="text" value={form.outputDir} onChange={onChange('outputDir')} /></label>
-            <label>Idioma<input type="text" value={form.language} onChange={onChange('language')} /></label>
-            <label>Modelo transcripcion<input type="text" value={form.transcriptionModel} onChange={onChange('transcriptionModel')} /></label>
-            <label>Modelo resumen<input type="text" value={form.summaryModel} onChange={onChange('summaryModel')} /></label>
-            <button type="submit">Guardar configuracion</button>
+            <SettingsFields form={form} isCloud={isCloud} onChange={onChange} apiKeyOptional={false} />
+            <button className="btn btn-primary" type="submit">Guardar configuración</button>
           </form>
         </section>
       )}
 
-      {settings && (
+      {!loading && settings && (
         <section className="card">
-          <h2>Principal</h2>
-          <div className="session-actions">
-            <button type="button" onClick={() => setShowNewSessionModal(true)}>Nueva sesion</button>
-            <button type="button" onClick={() => setShowUploadModal(true)}>Cargar recurso</button>
-            <button type="button" onClick={() => setShowSettings((v) => !v)}>
-              {showSettings ? 'Cerrar configuracion' : 'Configuracion'}
-            </button>
+          <div className="section-head">
+            <h2>Sesiones</h2>
+            <div className="button-row">
+              <button type="button" className="btn btn-primary" onClick={openNewSessionModal}>
+                <Icon name="plus" size={16} />
+                Nueva sesión
+              </button>
+              <button type="button" className="btn" onClick={openUploadModal}>
+                <Icon name="upload" size={16} />
+                Cargar recurso
+              </button>
+            </div>
           </div>
 
-          {showSettings && (
-            <form className="settings-form" onSubmit={saveSettings}>
-              <label>Proveedor<select value={form.provider} onChange={onChange('provider')}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="ollama">Ollama</option><option value="custom">Custom</option></select></label>
-              {isCloud && <label>API key (opcional si ya existe)<input type="password" value={form.apiKey} onChange={onChange('apiKey')} /></label>}
-              <label>Directorio de salida<input type="text" value={form.outputDir} onChange={onChange('outputDir')} /></label>
-              <label>Idioma<input type="text" value={form.language} onChange={onChange('language')} /></label>
-              <label>Modelo transcripcion<input type="text" value={form.transcriptionModel} onChange={onChange('transcriptionModel')} /></label>
-              <label>Modelo resumen<input type="text" value={form.summaryModel} onChange={onChange('summaryModel')} /></label>
-              <button type="submit">Guardar cambios</button>
-            </form>
-          )}
-
-          <hr className="divider" />
-
-          <h3>Sesiones</h3>
-          {sessions.length === 0 && <p>No hay sesiones.</p>}
-          <div className="sessions-grid">
-            {sessions.map((session) => (
-              <article className="session-card" key={session.id}>
-                <h4>{session.name}</h4>
-                <p><strong>Estado:</strong> {session.status}</p>
-                <p><strong>Duracion:</strong> {session.durationSeconds || 0}s</p>
-                <div className="session-actions">
-                  {session.status === 'recording' || session.status === 'paused' || session.status === 'processing' ? (
-                    <button type="button" onClick={() => navigate(`/session/${session.id}/active`)}>Ir a sesion activa</button>
-                  ) : (
-                    <button type="button" onClick={() => navigate(`/session/${session.id}/detail`)}>Ver detalle</button>
-                  )}
-                  <button type="button" onClick={() => apiClient.openPath(session.sessionDir)}>Abrir carpeta</button>
-                  {session.status === 'error' && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiClient.retryProcessing(session.id);
-                        await load();
-                      }}
-                    >
-                      Reintentar
+          {sessions.length === 0 ? (
+            <div className="empty-state">
+              <Icon name="mic" size={30} strokeWidth={1.4} />
+              <p>Aún no hay sesiones. Inicia una grabación o carga un archivo para comenzar.</p>
+            </div>
+          ) : (
+            <div className="sessions-grid">
+              {sessions.map((session) => (
+                <article className="session-card" key={session.id}>
+                  <div className="session-card-head">
+                    <h4>{session.name}</h4>
+                    <StatusBadge status={session.status} />
+                  </div>
+                  <div className="session-meta">
+                    <span><strong>Duración:</strong> {session.durationSeconds || 0}s</span>
+                  </div>
+                  <div className="session-actions">
+                    {ACTIVE_STATUSES.has(session.status) ? (
+                      <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate(`/session/${session.id}/active`)}>
+                        Ir a sesión activa
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-sm" onClick={() => navigate(`/session/${session.id}/detail`)}>
+                        Ver detalle
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-sm btn-icon" title="Abrir carpeta" aria-label="Abrir carpeta" onClick={() => apiClient.openPath(session.sessionDir)}>
+                      <Icon name="folder" size={15} />
                     </button>
-                  )}
-                  {session.status !== 'recording' && session.status !== 'paused' && (
-                    <button className="danger-outline" type="button" onClick={() => removeSession(session)}>Eliminar</button>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
+                    {session.status === 'error' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-icon"
+                        title="Reintentar"
+                        aria-label="Reintentar"
+                        onClick={async () => {
+                          await apiClient.retryProcessing(session.id);
+                          await load();
+                        }}
+                      >
+                        <Icon name="refresh" size={15} />
+                      </button>
+                    )}
+                    {session.status !== 'recording' && session.status !== 'paused' && (
+                      <button className="btn btn-sm btn-icon btn-danger-outline" type="button" title="Eliminar" aria-label="Eliminar" onClick={() => removeSession(session)}>
+                        <Icon name="trash" size={15} />
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
-      {showNewSessionModal && (
-        <div className="modal-backdrop" onClick={() => setShowNewSessionModal(false)}>
+      {showSettings && settings && (
+        <div className="modal-backdrop" onClick={closeSettingsModal}>
           <section className="modal-card" onClick={(event) => event.stopPropagation()}>
-            <h3>Nueva sesion</h3>
+            <div className="modal-head">
+              <h2>Configuración</h2>
+              <button type="button" className="btn btn-icon btn-ghost" aria-label="Cerrar" onClick={closeSettingsModal}>
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+            <InlineBanner error={error} status={status} />
+            <form className="settings-form" onSubmit={saveSettings}>
+              <SettingsFields form={form} isCloud={isCloud} onChange={onChange} apiKeyOptional />
+              <div className="button-row button-row-end top-gap">
+                <button type="button" className="btn" onClick={closeSettingsModal}>Cancelar</button>
+                <button className="btn btn-primary" type="submit">Guardar cambios</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {showNewSessionModal && (
+        <div className="modal-backdrop" onClick={closeNewSessionModal}>
+          <section className="modal-card" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Nueva sesión</h2>
+              <button type="button" className="btn btn-icon btn-ghost" aria-label="Cerrar" onClick={closeNewSessionModal}>
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+            <InlineBanner error={error} status={status} />
             <form className="settings-form" onSubmit={startSession}>
-              <label>Nombre de la sesion<input type="text" value={sessionForm.name} onChange={onSessionChange('name')} /></label>
-              <label>Fuente de audio<select value={sessionForm.audioMode} onChange={onSessionChange('audioMode')}><option value="mic">Solo microfono</option><option value="system">Solo sistema</option><option value="both">Microfono + sistema</option></select></label>
+              <label>
+                Nombre de la sesión
+                <input type="text" value={sessionForm.name} onChange={onSessionChange('name')} placeholder="Ej: Reunión de seguimiento" />
+              </label>
+              <label>
+                Fuente de audio
+                <select value={sessionForm.audioMode} onChange={onSessionChange('audioMode')}>
+                  <option value="mic">Solo micrófono</option>
+                  <option value="system">Solo sistema</option>
+                  <option value="both">Micrófono + sistema</option>
+                </select>
+              </label>
               {(sessionForm.audioMode === 'mic' || sessionForm.audioMode === 'both') && (
                 <label>
-                  Microfono
+                  Micrófono
                   <select value={sessionForm.micDeviceId} onChange={onMicChange}>
                     {micDevices.map((device) => (
                       <option key={device.id} value={device.id}>{device.label}</option>
@@ -274,7 +450,10 @@ function HomePage() {
                 </label>
               )}
               {(sessionForm.audioMode === 'system' || sessionForm.audioMode === 'both') && (
-                <p className="hint">El audio del sistema se captura automaticamente por loopback.</p>
+                <p className="hint">
+                  <Icon name="monitor" size={15} />
+                  El audio del sistema se captura automáticamente por loopback.
+                </p>
               )}
               <label>
                 Contexto para el resumen (opcional)
@@ -282,13 +461,16 @@ function HomePage() {
                   className="text-area"
                   value={sessionForm.summaryContext || ''}
                   onChange={onSessionChange('summaryContext')}
-                  placeholder="Ej: Reunion de seguimiento. Prioriza bloqueos, acuerdos y responsables."
+                  placeholder="Ej: Reunión de seguimiento. Prioriza bloqueos, acuerdos y responsables."
                 />
               </label>
-              <div className="session-actions">
-                <button type="button" onClick={() => loadDevices().catch((e) => setError(e.message))}>Actualizar dispositivos</button>
-                <button type="button" onClick={() => setShowNewSessionModal(false)}>Cancelar</button>
-                <button type="submit">Iniciar nueva sesion</button>
+              <div className="button-row button-row-end top-gap">
+                <button type="button" className="btn" onClick={() => loadDevices().catch((e) => setError(e.message))}>
+                  <Icon name="refresh" size={15} />
+                  Actualizar dispositivos
+                </button>
+                <button type="button" className="btn" onClick={closeNewSessionModal}>Cancelar</button>
+                <button type="submit" className="btn btn-primary">Iniciar nueva sesión</button>
               </div>
             </form>
           </section>
@@ -296,20 +478,31 @@ function HomePage() {
       )}
 
       {showUploadModal && (
-        <div className="modal-backdrop" onClick={() => setShowUploadModal(false)}>
+        <div className="modal-backdrop" onClick={closeUploadModal}>
           <section className="modal-card" onClick={(event) => event.stopPropagation()}>
-            <h3>Cargar recurso</h3>
+            <div className="modal-head">
+              <h2>Cargar recurso</h2>
+              <button type="button" className="btn btn-icon btn-ghost" aria-label="Cerrar" onClick={closeUploadModal}>
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+            <InlineBanner error={error} status={status} />
             <form className="settings-form" onSubmit={submitResourceSession}>
               <label>
-                Nombre de la sesion
+                Nombre de la sesión
                 <input type="text" value={sessionForm.name} onChange={onSessionChange('name')} />
               </label>
 
               <label>
                 Archivo de audio o video
-                <div className="session-actions">
-                  <button type="button" onClick={pickResource}>Seleccionar archivo</button>
-                  <span>{resourceFile?.name || 'Ningun archivo seleccionado'}</span>
+                <div className="field-picker">
+                  <button type="button" className="btn" onClick={pickResource}>
+                    <Icon name="file" size={15} />
+                    Seleccionar archivo
+                  </button>
+                  <span className={resourceFile?.name ? 'picked-name is-set' : 'picked-name'}>
+                    {resourceFile?.name || 'Ningún archivo seleccionado'}
+                  </span>
                 </div>
               </label>
 
@@ -319,13 +512,13 @@ function HomePage() {
                   className="text-area"
                   value={sessionForm.summaryContext || ''}
                   onChange={onSessionChange('summaryContext')}
-                  placeholder="Ej: Reunion de seguimiento. Prioriza bloqueos, acuerdos y responsables."
+                  placeholder="Ej: Reunión de seguimiento. Prioriza bloqueos, acuerdos y responsables."
                 />
               </label>
 
-              <div className="session-actions">
-                <button type="button" onClick={() => setShowUploadModal(false)}>Cancelar</button>
-                <button type="submit">Procesar recurso</button>
+              <div className="button-row button-row-end top-gap">
+                <button type="button" className="btn" onClick={closeUploadModal}>Cancelar</button>
+                <button type="submit" className="btn btn-primary">Procesar recurso</button>
               </div>
             </form>
           </section>

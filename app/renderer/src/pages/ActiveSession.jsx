@@ -12,14 +12,23 @@ import {
   setSystemMuted,
   stopCaptureAndGetPayload,
 } from '../services/recordingService';
+import Icon from '../components/Icon';
+import StatusBadge from '../components/StatusBadge';
 
 function Waveform({ level }) {
-  const bars = Array.from({ length: 24 }).map((_, i) => {
-    const strength = Math.max(0.15, Math.sin((i / 24) * Math.PI) * level * 1.8);
-    const h = `${Math.round(10 + strength * 42)}px`;
+  const bars = Array.from({ length: 32 }).map((_, i) => {
+    const strength = Math.max(0.15, Math.sin((i / 32) * Math.PI) * level * 1.8);
+    const h = `${Math.round(6 + strength * 44)}px`;
     return <span key={i} className="wave-bar" style={{ height: h }} />;
   });
   return <div className="wave-row">{bars}</div>;
+}
+
+function formatElapsed(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(totalSeconds || 0));
+  const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+  const s = (seconds % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
 }
 
 function ActiveSessionPage() {
@@ -111,7 +120,7 @@ function ActiveSessionPage() {
 
   const cancelSession = async () => {
     const confirmed = window.confirm(
-      'Cancelar la sesion eliminara la grabacion y todos sus datos. Esta accion no se puede deshacer.\n\nDeseas continuar?'
+      'Cancelar la sesión eliminará la grabación y todos sus datos. Esta acción no se puede deshacer.\n\n¿Deseas continuar?'
     );
     if (!confirmed) {
       return;
@@ -137,68 +146,156 @@ function ActiveSessionPage() {
   };
 
   if (!session) {
-    return <main className="app-shell"><p>Cargando sesion...</p>{error && <p className="error">{error}</p>}</main>;
+    return (
+      <main className="app-shell">
+        <div className="loading-row"><span className="spinner" />Cargando sesión…</div>
+        {error && <p className="banner banner-error"><Icon name="alert" size={16} />{error}</p>}
+      </main>
+    );
   }
 
   const isUploadedResource = session.ingestionMode === 'uploaded_resource';
+  const isLive = session.status === 'recording' || session.status === 'paused';
+  const displaySeconds = isLive ? elapsed : session.durationSeconds || 0;
 
   return (
     <main className="app-shell">
-      <h1>Sesion activa</h1>
-      {error && <p className="error">{error}</p>}
+      <header className="topbar">
+        <div className="brand">
+          <button type="button" className="btn btn-icon" aria-label="Volver al inicio" onClick={() => navigate('/')}>
+            <Icon name="arrowLeft" size={16} />
+          </button>
+          <div className="brand-text">
+            <span className="eyebrow">CallWhisper</span>
+            <h1 style={{ fontSize: '1.1rem' }}>Sesión activa</h1>
+          </div>
+        </div>
+      </header>
+
+      {error && <p className="banner banner-error"><Icon name="alert" size={16} />{error}</p>}
+
       <section className="card card-active">
-        <p><strong>Nombre:</strong> {session.name}</p>
-        <p><strong>Estado:</strong> {session.status}</p>
-        <p><strong>Modo:</strong> {session.audioMode}</p>
-        <p><strong>Proveedor:</strong> {session.providerUsed}</p>
-        {session.micDeviceLabel && <p><strong>Microfono:</strong> {session.micDeviceLabel}</p>}
-        {session.summaryContext && <p><strong>Contexto:</strong> {session.summaryContext}</p>}
-        <p><strong>Duracion:</strong> {(session.status === 'recording' || session.status === 'paused') ? elapsed : session.durationSeconds || 0}s</p>
-        {!isUploadedResource && <div className="mute-panel">
-          <h3>Entradas de audio</h3>
-          {muteState.micAvailable && (
-            <div className="mute-row">
-              <span>Microfono</span>
-              <button type="button" className={muteState.micMuted ? 'toggle off' : 'toggle on'} onClick={toggleMic}>
-                {muteState.micMuted ? 'Muted' : 'Live'}
-              </button>
+        <div className="card-header">
+          <h2 style={{ fontSize: '1.2rem' }}>{session.name}</h2>
+          <StatusBadge status={session.status} />
+        </div>
+
+        <div className="timer-display">
+          <span className="timer-value">{formatElapsed(displaySeconds)}</span>
+        </div>
+
+        <div className="session-info-grid">
+          <div className="info-item">
+            <span className="info-label">Modo</span>
+            <span className="info-value">{session.audioMode}</span>
+          </div>
+          <div className="info-item">
+            <span className="info-label">Proveedor</span>
+            <span className="info-value">{session.providerUsed}</span>
+          </div>
+          {session.micDeviceLabel && (
+            <div className="info-item">
+              <span className="info-label">Micrófono</span>
+              <span className="info-value">{session.micDeviceLabel}</span>
             </div>
           )}
-          {muteState.systemAvailable && (
-            <div className="mute-row">
-              <span>Sistema</span>
-              <button
-                type="button"
-                className={muteState.systemMuted ? 'toggle off' : 'toggle on'}
-                onClick={toggleSystem}
-              >
-                {muteState.systemMuted ? 'Muted' : 'Live'}
-              </button>
+          {session.summaryContext && (
+            <div className="info-item info-item-wide">
+              <span className="info-label">Contexto</span>
+              <span className="info-value">{session.summaryContext}</span>
             </div>
           )}
-          {session.audioMode === 'both' && muteState.systemMuted && (
-            <p className="hint">
-              El sistema esta muteado. Si aun se escucha, el sonido puede estar entrando por el microfono.
-              Usa audifonos para aislar mejor ambas fuentes.
-            </p>
-          )}
-        </div>}
+        </div>
+
+        {!isUploadedResource && (
+          <div className="mute-panel">
+            <h3>Entradas de audio</h3>
+            {muteState.micAvailable && (
+              <div className="mute-row">
+                <span className="mute-row-label"><Icon name="mic" size={16} />Micrófono</span>
+                <button
+                  type="button"
+                  className={muteState.micMuted ? 'switch off' : 'switch on'}
+                  role="switch"
+                  aria-checked={!muteState.micMuted}
+                  aria-label="Micrófono activo"
+                  onClick={toggleMic}
+                />
+              </div>
+            )}
+            {muteState.systemAvailable && (
+              <div className="mute-row">
+                <span className="mute-row-label"><Icon name="monitor" size={16} />Sistema</span>
+                <button
+                  type="button"
+                  className={muteState.systemMuted ? 'switch off' : 'switch on'}
+                  role="switch"
+                  aria-checked={!muteState.systemMuted}
+                  aria-label="Sistema activo"
+                  onClick={toggleSystem}
+                />
+              </div>
+            )}
+            {session.audioMode === 'both' && muteState.systemMuted && (
+              <p className="hint top-gap">
+                <Icon name="alert" size={15} />
+                El sistema está muteado. Si aún se escucha, el sonido puede estar entrando por el micrófono.
+                Usa audífonos para aislar mejor ambas fuentes.
+              </p>
+            )}
+          </div>
+        )}
+
         {!isUploadedResource && <Waveform level={level} />}
-        {isUploadedResource && <p className="hint">Procesando recurso cargado. Esta sesion no captura audio en vivo.</p>}
-        <div className="session-actions top-gap">
-          <button type="button" onClick={() => navigate('/')}>Volver al inicio</button>
-          {!isUploadedResource && session.status === 'recording' && <button type="button" onClick={pauseSession}>Pausar</button>}
-          {!isUploadedResource && session.status === 'paused' && <button type="button" onClick={resumeSession}>Reanudar</button>}
-          {!isUploadedResource && session.status === 'recording' && <button className="danger" type="button" onClick={stopSession}>Finalizar sesion</button>}
-          {!isUploadedResource && session.status === 'paused' && <button className="danger" type="button" onClick={stopSession}>Finalizar sesion</button>}
+        {isUploadedResource && (
+          <p className="hint top-gap">
+            <Icon name="file" size={15} />
+            Procesando recurso cargado. Esta sesión no captura audio en vivo.
+          </p>
+        )}
+
+        <div className="button-row top-gap">
+          {!isUploadedResource && session.status === 'recording' && (
+            <button type="button" className="btn" onClick={pauseSession}>
+              <Icon name="pause" size={16} />
+              Pausar
+            </button>
+          )}
+          {!isUploadedResource && session.status === 'paused' && (
+            <button type="button" className="btn btn-primary" onClick={resumeSession}>
+              <Icon name="play" size={16} />
+              Reanudar
+            </button>
+          )}
+          {!isUploadedResource && (session.status === 'recording' || session.status === 'paused') && (
+            <button className="btn btn-danger" type="button" onClick={stopSession}>
+              <Icon name="stop" size={16} />
+              Finalizar sesión
+            </button>
+          )}
           {(session.status === 'recording' || session.status === 'paused') && !isUploadedResource && (
-            <button className="danger-outline" type="button" onClick={cancelSession}>Cancelar sesion</button>
+            <button className="btn btn-danger-outline" type="button" onClick={cancelSession}>
+              <Icon name="close" size={16} />
+              Cancelar sesión
+            </button>
           )}
           {isUploadedResource && session.status === 'processing' && (
-            <button className="danger-outline" type="button" onClick={cancelSession}>Cancelar procesamiento</button>
+            <button className="btn btn-danger-outline" type="button" onClick={cancelSession}>
+              <Icon name="close" size={16} />
+              Cancelar procesamiento
+            </button>
           )}
-          {session.status === 'error' && <button type="button" onClick={() => apiClient.retryProcessing(session.id)}>Reintentar procesamiento</button>}
-          {session.status === 'completed' && <button type="button" onClick={() => navigate(`/session/${sessionId}/detail`)}>Ver detalle</button>}
+          {session.status === 'error' && (
+            <button type="button" className="btn btn-primary" onClick={() => apiClient.retryProcessing(session.id)}>
+              <Icon name="refresh" size={16} />
+              Reintentar procesamiento
+            </button>
+          )}
+          {session.status === 'completed' && (
+            <button type="button" className="btn btn-primary" onClick={() => navigate(`/session/${sessionId}/detail`)}>
+              Ver detalle
+            </button>
+          )}
         </div>
       </section>
     </main>

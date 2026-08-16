@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
+import Icon from '../components/Icon';
+import StatusBadge from '../components/StatusBadge';
+import Markdown from '../components/Markdown';
 
 function SessionDetailPage() {
   const { sessionId } = useParams();
@@ -59,50 +62,118 @@ function SessionDetailPage() {
 
   const remove = async () => {
     if (!session) return;
-    const ok = window.confirm(`Eliminar sesion "${session.name}"? Esta accion no se puede deshacer.`);
+    const ok = window.confirm(`Eliminar sesión "${session.name}"? Esta acción no se puede deshacer.`);
     if (!ok) return;
     await apiClient.deleteSession(session.id);
     navigate('/');
   };
 
   if (!session) {
-    return <main className="app-shell"><p>Cargando detalle...</p>{error && <p className="error">{error}</p>}</main>;
+    return (
+      <main className="app-shell">
+        <div className="loading-row"><span className="spinner" />Cargando detalle…</div>
+        {error && <p className="banner banner-error"><Icon name="alert" size={16} />{error}</p>}
+      </main>
+    );
   }
 
   return (
     <main className="app-shell">
-      <h1>Detalle de sesion</h1>
-      {error && <p className="error">{error}</p>}
+      <header className="topbar">
+        <div className="brand">
+          <button type="button" className="btn btn-icon" aria-label="Volver al inicio" onClick={() => navigate('/')}>
+            <Icon name="arrowLeft" size={16} />
+          </button>
+          <div className="brand-text">
+            <span className="eyebrow">CallWhisper</span>
+            <h1 style={{ fontSize: '1.1rem' }}>Detalle de sesión</h1>
+          </div>
+        </div>
+      </header>
+
+      {error && <p className="banner banner-error"><Icon name="alert" size={16} />{error}</p>}
+
       <section className="card">
-        <p><strong>Nombre:</strong> {session.name}</p>
-        <p><strong>Estado:</strong> {session.status}</p>
-        <p><strong>Duracion:</strong> {session.durationSeconds || 0}s</p>
-        <p><strong>Modo:</strong> {session.audioMode}</p>
-        <p><strong>Proveedor:</strong> {session.providerUsed}</p>
-        {session.ingestionMode && <p><strong>Origen:</strong> {session.ingestionMode === 'uploaded_resource' ? 'Archivo cargado' : 'Captura en vivo'}</p>}
-        {session.micDeviceLabel && <p><strong>Microfono:</strong> {session.micDeviceLabel}</p>}
-        {session.summaryContext && <p><strong>Contexto solicitado:</strong> {session.summaryContext}</p>}
-        <div className="session-actions top-gap">
-          <button type="button" onClick={() => navigate('/')}>Volver al inicio</button>
-          <button type="button" onClick={() => apiClient.openPath(session.sessionDir)}>Abrir carpeta</button>
-          {session.status === 'error' && <button type="button" onClick={() => apiClient.retryProcessing(session.id)}>Reintentar</button>}
-          <button className="danger-outline" type="button" onClick={remove}>Eliminar sesion</button>
+        <div className="card-header">
+          <h2 style={{ fontSize: '1.2rem' }}>{session.name}</h2>
+          <StatusBadge status={session.status} />
+        </div>
+
+        <div className="session-info-grid">
+          <div className="info-item">
+            <span className="info-label">Duración</span>
+            <span className="info-value">{session.durationSeconds || 0}s</span>
+          </div>
+          <div className="info-item">
+            <span className="info-label">Modo</span>
+            <span className="info-value">{session.audioMode}</span>
+          </div>
+          <div className="info-item">
+            <span className="info-label">Proveedor</span>
+            <span className="info-value">{session.providerUsed}</span>
+          </div>
+          {session.ingestionMode && (
+            <div className="info-item">
+              <span className="info-label">Origen</span>
+              <span className="info-value">{session.ingestionMode === 'uploaded_resource' ? 'Archivo cargado' : 'Captura en vivo'}</span>
+            </div>
+          )}
+          {session.micDeviceLabel && (
+            <div className="info-item">
+              <span className="info-label">Micrófono</span>
+              <span className="info-value">{session.micDeviceLabel}</span>
+            </div>
+          )}
+          {session.summaryContext && (
+            <div className="info-item info-item-wide">
+              <span className="info-label">Contexto solicitado</span>
+              <span className="info-value">{session.summaryContext}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="button-row top-gap">
+          <button type="button" className="btn" onClick={() => apiClient.openPath(session.sessionDir)}>
+            <Icon name="folder" size={15} />
+            Abrir carpeta
+          </button>
+          {session.status === 'error' && (
+            <button type="button" className="btn" onClick={() => apiClient.retryProcessing(session.id)}>
+              <Icon name="refresh" size={15} />
+              Reintentar
+            </button>
+          )}
+          <button className="btn btn-danger-outline" type="button" onClick={remove}>
+            <Icon name="trash" size={15} />
+            Eliminar sesión
+          </button>
         </div>
       </section>
 
       <section className="card">
-        <h3>Grabacion</h3>
-        {audioSrc ? <audio controls src={audioSrc} className="audio-player" /> : <p>Audio no disponible</p>}
+        <h3>Grabación</h3>
+        {audioSrc ? (
+          <audio controls src={audioSrc} className="audio-player top-gap" />
+        ) : (
+          <p className="hint top-gap">
+            <Icon name="alert" size={15} />
+            Audio no disponible
+          </p>
+        )}
       </section>
 
       <section className="card">
-        <h3>Transcripcion</h3>
-        <pre className="text-panel">{transcript || 'Sin transcripcion disponible.'}</pre>
+        <h3>Transcripción</h3>
+        <div className="text-panel top-gap">
+          <Markdown content={transcript} emptyLabel="Sin transcripción disponible." />
+        </div>
       </section>
 
       <section className="card">
         <h3>Resumen</h3>
-        <pre className="text-panel">{summary || 'Sin resumen disponible.'}</pre>
+        <div className="text-panel top-gap">
+          <Markdown content={summary} emptyLabel="Sin resumen disponible." />
+        </div>
       </section>
     </main>
   );

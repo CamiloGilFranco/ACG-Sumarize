@@ -166,7 +166,7 @@ function ActiveSessionPage() {
             <Icon name="arrowLeft" size={16} />
           </button>
           <div className="brand-text">
-            <span className="eyebrow">CallWhisper</span>
+            <span className="eyebrow">Adcagi Resume</span>
             <h1 style={{ fontSize: '1.1rem' }}>Sesión activa</h1>
           </div>
         </div>

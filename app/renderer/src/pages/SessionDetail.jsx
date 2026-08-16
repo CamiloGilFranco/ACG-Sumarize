@@ -85,7 +85,7 @@ function SessionDetailPage() {
             <Icon name="arrowLeft" size={16} />
           </button>
           <div className="brand-text">
-            <span className="eyebrow">CallWhisper</span>
+            <span className="eyebrow">Adcagi Resume</span>
             <h1 style={{ fontSize: '1.1rem' }}>Detalle de sesión</h1>
           </div>
         </div>

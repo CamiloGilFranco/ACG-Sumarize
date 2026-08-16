@@ -40,7 +40,7 @@ function createMainWindow() {
     height: 800,
     minWidth: 1024,
     minHeight: 700,
-    title: 'CallWhisper',
+    title: 'Adcagi Resume',
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'index.js'),
       contextIsolation: true,

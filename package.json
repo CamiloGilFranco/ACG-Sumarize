@@ -1,7 +1,7 @@
 {
-  "name": "callwhisper",
+  "name": "adcagi-resume",
   "version": "1.0.0",
-  "description": "Local desktop meeting transcription app",
+  "description": "Adcagi Resume - Local desktop meeting transcription app",
   "main": "app/main/index.js",
   "scripts": {
     "predev": "kill-port 5180",

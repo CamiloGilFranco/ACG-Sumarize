@@ -1,4 +1,6 @@
-# Plan de trabajo detallado - CallWhisper
+# Plan de trabajo detallado - Adcagi Resume
+
+> Nota: el nombre de trabajo original de este plan era "CallWhisper"; la aplicacion se renombro a "Adcagi Resume".
 
 ## [ ] 0) Objetivo operativo del proyecto
 

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
 import { cancelCapture, startCapture } from '../services/recordingService';
 import Icon from '../components/Icon';
+import Logo from '../components/Logo';
 import StatusBadge from '../components/StatusBadge';
 
 const initialSettings = {
@@ -280,9 +281,9 @@ function HomePage() {
     <main className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-mark">CW</div>
+          <div className="brand-mark"><Logo /></div>
           <div className="brand-text">
-            <h1>CallWhisper</h1>
+            <h1>Adcagi Resume</h1>
             <p className="brand-sub">Graba, transcribe y resume tus reuniones</p>
           </div>
         </div>

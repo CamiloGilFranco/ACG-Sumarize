@@ -6,6 +6,7 @@ import StatusBadge from '../components/StatusBadge';
 import EmbeddingsBadge from '../components/EmbeddingsBadge';
 import Markdown from '../components/Markdown';
 import ChatWidget from '../components/ChatWidget';
+import { formatDuration } from '../utils/format';
 
 function SessionDetailPage() {
   const { sessionId } = useParams();
@@ -133,7 +134,7 @@ function SessionDetailPage() {
         <div className="session-info-grid">
           <div className="info-item">
             <span className="info-label">Duración</span>
-            <span className="info-value">{session.durationSeconds || 0}s</span>
+            <span className="info-value">{formatDuration(session.durationSeconds)}</span>
           </div>
           <div className="info-item">
             <span className="info-label">Modo</span>

@@ -1,6 +1,7 @@
 import argparse
 import json
 import mimetypes
+import re
 import shutil
 import subprocess
 import sys
@@ -8,6 +9,14 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib import error, request
+
+# On Windows, stdin/stdout/stderr default to the system codepage (e.g. cp1252) when piped,
+# not UTF-8, which mangles accented/special characters exchanged with the Node parent process
+# (JSON payloads on stdin, JSON/text on stdout). Force UTF-8 explicitly so the whole pipeline
+# (chat questions, transcript/summary text with accents, etc.) round-trips correctly.
+for _stream in (sys.stdin, sys.stdout, sys.stderr):
+    if hasattr(_stream, 'reconfigure'):
+        _stream.reconfigure(encoding='utf-8')
 
 MAX_OPENAI_AUDIO_BYTES = 24 * 1024 * 1024
 CHUNK_SECONDS = 600
@@ -331,6 +340,32 @@ def openai_summarize(transcript_text, api_key, model, summary_context=""):
     return summary
 
 
+def probe_duration_seconds(media_path, ffmpeg_path=""):
+    """Best-effort audio/video duration probe using ffmpeg's own stderr metadata
+    (avoids depending on ffprobe, which isn't bundled by ffmpeg-static)."""
+    ffmpeg_bin = ffmpeg_path or shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return None
+    try:
+        process = subprocess.run(
+            [ffmpeg_bin, "-i", str(media_path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+    output = process.stderr or ""
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", output)
+    if not match:
+        return None
+
+    hours, minutes, seconds = match.groups()
+    total = int(round(float(hours) * 3600 + float(minutes) * 60 + float(seconds)))
+    return total if total > 0 else None
+
+
 def run_postprocess(args):
     session_dir = Path(args.session_dir)
     session_dir.mkdir(parents=True, exist_ok=True)
@@ -339,8 +374,10 @@ def run_postprocess(args):
     summary_path = session_dir / "summary.md"
     metadata_path = session_dir / "metadata.json"
 
-    if args.provider != "openai":
-        raise ValueError(f"Proveedor no soportado todavia en pipeline real: {args.provider}")
+    if args.transcription_provider != "openai":
+        raise ValueError(f"Proveedor de transcripcion no soportado todavia en pipeline real: {args.transcription_provider}")
+    if args.summary_provider != "openai":
+        raise ValueError(f"Proveedor de resumen no soportado todavia en pipeline real: {args.summary_provider}")
 
     original_audio_path = args.audio_path
     transcription_input_path = original_audio_path
@@ -349,9 +386,11 @@ def run_postprocess(args):
         extracted = extract_audio_from_video(args.source_path or args.audio_path, args.session_dir, ffmpeg_path=args.ffmpeg_path)
         transcription_input_path = str(extracted)
 
+    duration_seconds = probe_duration_seconds(args.source_path or original_audio_path, ffmpeg_path=args.ffmpeg_path)
+
     transcript_text = transcribe_with_chunking(
         audio_path=transcription_input_path,
-        api_key=args.api_key,
+        api_key=args.transcription_api_key,
         model=args.transcription_model,
         language=args.language,
         session_dir=args.session_dir,
@@ -359,7 +398,7 @@ def run_postprocess(args):
     )
     summary_text = openai_summarize(
         transcript_text=transcript_text,
-        api_key=args.api_key,
+        api_key=args.summary_api_key,
         model=args.summary_model,
         summary_context=args.summary_context,
     )
@@ -399,7 +438,8 @@ def run_postprocess(args):
         json.dumps(
             {
                 "generatedAt": now_iso(),
-                "provider": args.provider,
+                "transcriptionProvider": args.transcription_provider,
+                "summaryProvider": args.summary_provider,
                 "audioPath": final_audio_path,
                 "originalAudioPath": original_audio_path,
                 "transcriptionInputPath": transcription_input_path,
@@ -408,6 +448,7 @@ def run_postprocess(args):
                 "ingestionMode": args.ingestion_mode,
                 "audioConversionStatus": conversion_status,
                 "audioConversionWarning": conversion_warning,
+                "durationSeconds": duration_seconds,
                 "language": args.language,
                 "transcriptionModel": args.transcription_model,
                 "summaryModel": args.summary_model,
@@ -428,6 +469,7 @@ def run_postprocess(args):
                 "audioPath": final_audio_path,
                 "audioConversionStatus": conversion_status,
                 "audioConversionWarning": conversion_warning,
+                "durationSeconds": duration_seconds,
             },
             ensure_ascii=True,
         )
@@ -695,14 +737,18 @@ def main():
     parser.add_argument("--task", required=True)
     parser.add_argument("--session-dir", required=True)
     parser.add_argument("--session-name", required=True)
-    parser.add_argument("--provider", default="openai")
     parser.add_argument("--audio-path", default="")
     parser.add_argument("--source-path", default="")
     parser.add_argument("--source-type", default="audio")
     parser.add_argument("--ingestion-mode", default="live_capture")
-    parser.add_argument("--api-key", default="")
     parser.add_argument("--language", default="es")
+    parser.add_argument("--transcription-provider", default="openai")
+    parser.add_argument("--transcription-api-key", default="")
+    parser.add_argument("--transcription-base-url", default="")
     parser.add_argument("--transcription-model", default="whisper-1")
+    parser.add_argument("--summary-provider", default="openai")
+    parser.add_argument("--summary-api-key", default="")
+    parser.add_argument("--summary-base-url", default="")
     parser.add_argument("--summary-model", default="gpt-4o-mini")
     parser.add_argument("--summary-context", default="")
     parser.add_argument("--ffmpeg-path", default="")

@@ -195,7 +195,7 @@ function createRagService(options) {
     }
   }
 
-  async function query({ question, sessionId, topK = 6 }) {
+  async function query({ question, sessionId, topK = 8 }) {
     const settings = settingsService.getForProcessing();
     if (!settings?.embeddingsModel) {
       throw new Error('Configura el modelo de embeddings en Configuracion antes de usar el chat.');
@@ -218,7 +218,32 @@ function createRagService(options) {
       throw new Error('No se pudo generar el embedding de la pregunta.');
     }
 
-    return vectorStore.search({ vector, sessionId: sessionId || undefined, limit: topK });
+    if (sessionId) {
+      return vectorStore.search({ vector, sessionId, limit: topK });
+    }
+
+    // Global chat: a plain top-K nearest-neighbor search over the pooled corpus lets a single
+    // long/content-heavy session's chunks crowd out every other session (e.g. a 30-minute
+    // session dominates all K slots and a 2-minute session never surfaces, even for questions
+    // that are specifically about it). Pull a larger candidate pool, then cap how many chunks
+    // any single session can contribute, so the final context stays representative across
+    // sessions instead of just the single closest match.
+    const POOL_SIZE = Math.max(topK * 4, 30);
+    const PER_SESSION_CAP = 3;
+
+    const pool = await vectorStore.search({ vector, sessionId: undefined, limit: POOL_SIZE });
+
+    const perSessionCount = new Map();
+    const diversified = [];
+    for (const match of pool) {
+      const count = perSessionCount.get(match.session_id) || 0;
+      if (count >= PER_SESSION_CAP) continue;
+      perSessionCount.set(match.session_id, count + 1);
+      diversified.push(match);
+      if (diversified.length >= topK) break;
+    }
+
+    return diversified;
   }
 
   async function chatStream({ question, sessionId, history }, onEvent) {

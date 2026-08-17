@@ -18,10 +18,6 @@ function validateSettingsPayload(payload) {
     throw new Error('Invalid payload');
   }
 
-  if (!PROVIDERS.has(payload.provider)) {
-    throw new Error('Invalid provider');
-  }
-
   if (!payload.outputDir || typeof payload.outputDir !== 'string') {
     throw new Error('outputDir is required');
   }
@@ -30,16 +26,24 @@ function validateSettingsPayload(payload) {
     throw new Error('language is required');
   }
 
+  if (!PROVIDERS.has(payload.transcriptionProvider)) {
+    throw new Error('transcriptionProvider invalido');
+  }
   if (!payload.transcriptionModel || typeof payload.transcriptionModel !== 'string') {
     throw new Error('transcriptionModel is required');
   }
+  if (payload.transcriptionProvider === 'custom' && !payload.transcriptionBaseUrl) {
+    throw new Error('transcriptionBaseUrl es requerida para proveedor custom de transcripcion');
+  }
 
+  if (!PROVIDERS.has(payload.summaryProvider)) {
+    throw new Error('summaryProvider invalido');
+  }
   if (!payload.summaryModel || typeof payload.summaryModel !== 'string') {
     throw new Error('summaryModel is required');
   }
-
-  if (payload.apiKey && typeof payload.apiKey !== 'string') {
-    throw new Error('apiKey invalida');
+  if (payload.summaryProvider === 'custom' && !payload.summaryBaseUrl) {
+    throw new Error('summaryBaseUrl es requerida para proveedor custom de resumen');
   }
 
   const embeddingsModel = payload.embeddingsModel ? String(payload.embeddingsModel).trim() : '';
@@ -73,12 +77,16 @@ function mapRow(row, keyStorage) {
 
   return {
     id: row.id,
-    provider: row.provider,
     outputDir: row.output_dir,
     language: row.language,
+    transcriptionProvider: row.transcription_provider,
+    transcriptionBaseUrl: row.transcription_base_url,
     transcriptionModel: row.transcription_model,
+    hasTranscriptionApiKey: keyStorage ? Boolean(keyStorage.get(`transcription:${row.transcription_provider}`)) : false,
+    summaryProvider: row.summary_provider,
+    summaryBaseUrl: row.summary_base_url,
     summaryModel: row.summary_model,
-    hasApiKey: Boolean(row.api_key),
+    hasSummaryApiKey: keyStorage ? Boolean(keyStorage.get(`summary:${row.summary_provider}`)) : false,
     embeddingsProvider: row.embeddings_provider,
     embeddingsBaseUrl: row.embeddings_base_url,
     embeddingsModel: row.embeddings_model,
@@ -99,12 +107,16 @@ function mapRowWithSecrets(row) {
 
   return {
     id: row.id,
-    provider: row.provider,
-    apiKey: row.api_key || '',
     outputDir: row.output_dir,
     language: row.language,
+    transcriptionProvider: row.transcription_provider,
+    transcriptionBaseUrl: row.transcription_base_url,
     transcriptionModel: row.transcription_model,
+    transcriptionApiKey: '',
+    summaryProvider: row.summary_provider,
+    summaryBaseUrl: row.summary_base_url,
     summaryModel: row.summary_model,
+    summaryApiKey: '',
     embeddingsProvider: row.embeddings_provider,
     embeddingsBaseUrl: row.embeddings_base_url,
     embeddingsModel: row.embeddings_model,
@@ -133,6 +145,17 @@ function selectLatestSettings(db) {
   return row;
 }
 
+function requireApiKeyIfCloud(provider, incomingKey, keyPrefix, keyStorage, label) {
+  if (provider !== 'openai' && provider !== 'anthropic') {
+    return;
+  }
+  const hasIncoming = Boolean(incomingKey && incomingKey.trim());
+  const hasStored = keyStorage ? Boolean(keyStorage.get(`${keyPrefix}:${provider}`)) : false;
+  if (!hasIncoming && !hasStored) {
+    throw new Error(`${label} es requerida para el proveedor seleccionado`);
+  }
+}
+
 function createSettingsService(options) {
   const db = options?.db;
   const defaultOutputDir = options?.defaultOutputDir;
@@ -146,16 +169,7 @@ function createSettingsService(options) {
 
   return {
     get() {
-      const settings = mapRow(selectLatestSettings(db), keyStorage);
-      if (!settings) {
-        return null;
-      }
-
-      if (keyStorage) {
-        settings.hasApiKey = Boolean(keyStorage.get(`provider:${settings.provider}`));
-      }
-
-      return settings;
+      return mapRow(selectLatestSettings(db), keyStorage);
     },
 
     getForProcessing() {
@@ -165,10 +179,8 @@ function createSettingsService(options) {
       }
 
       if (keyStorage) {
-        const secureApiKey = keyStorage.get(`provider:${settings.provider}`);
-        if (secureApiKey) {
-          settings.apiKey = secureApiKey;
-        }
+        settings.transcriptionApiKey = keyStorage.get(`transcription:${settings.transcriptionProvider}`) || '';
+        settings.summaryApiKey = keyStorage.get(`summary:${settings.summaryProvider}`) || '';
         if (settings.embeddingsProvider) {
           settings.embeddingsApiKey = keyStorage.get(`embeddings:${settings.embeddingsProvider}`) || '';
         }
@@ -182,10 +194,13 @@ function createSettingsService(options) {
 
     getDefaults() {
       return {
-        provider: 'openai',
         outputDir: defaultOutputDir,
         language: 'es',
+        transcriptionProvider: 'openai',
+        transcriptionBaseUrl: '',
         transcriptionModel: 'whisper-1',
+        summaryProvider: 'openai',
+        summaryBaseUrl: '',
         summaryModel: 'gpt-4o-mini',
         embeddingsProvider: 'openai',
         embeddingsBaseUrl: '',
@@ -204,40 +219,24 @@ function createSettingsService(options) {
       const existing = selectLatestSettings(db);
       const now = nowIso();
 
-      if (payload.provider !== 'ollama' && payload.provider !== 'custom') {
-        const hasIncomingKey = Boolean(payload.apiKey && payload.apiKey.trim());
-        const hasStoredKey = keyStorage
-          ? Boolean(keyStorage.get(`provider:${payload.provider}`))
-          : Boolean(existing?.api_key);
-
-        if (!hasIncomingKey && !hasStoredKey) {
-          throw new Error('apiKey es requerida para proveedores cloud');
-        }
-      }
+      requireApiKeyIfCloud(payload.transcriptionProvider, payload.transcriptionApiKey, 'transcription', keyStorage, 'transcriptionApiKey');
+      requireApiKeyIfCloud(payload.summaryProvider, payload.summaryApiKey, 'summary', keyStorage, 'summaryApiKey');
 
       const embeddingsModel = payload.embeddingsModel ? String(payload.embeddingsModel).trim() : '';
       const embeddingsProvider = embeddingsModel ? payload.embeddingsProvider || 'openai' : payload.embeddingsProvider || null;
       const embeddingsBaseUrl = payload.embeddingsBaseUrl ? String(payload.embeddingsBaseUrl).trim() : null;
 
       if (embeddingsModel && embeddingsProvider === 'openai') {
-        const hasIncomingKey = Boolean(payload.embeddingsApiKey && payload.embeddingsApiKey.trim());
-        const hasStoredKey = keyStorage ? Boolean(keyStorage.get(`embeddings:${embeddingsProvider}`)) : false;
-        if (!hasIncomingKey && !hasStoredKey) {
-          throw new Error('embeddingsApiKey es requerida para proveedor openai de embeddings');
-        }
+        requireApiKeyIfCloud('openai', payload.embeddingsApiKey, 'embeddings', keyStorage, 'embeddingsApiKey');
       }
 
       const chatProvider = payload.chatProvider || 'openai';
       const chatModel = payload.chatModel ? String(payload.chatModel).trim() : 'gpt-4o-mini';
       const chatBaseUrl = payload.chatBaseUrl ? String(payload.chatBaseUrl).trim() : null;
+      requireApiKeyIfCloud(chatProvider, payload.chatApiKey, 'chat', keyStorage, 'chatApiKey');
 
-      if (chatProvider === 'openai' || chatProvider === 'anthropic') {
-        const hasIncomingKey = Boolean(payload.chatApiKey && payload.chatApiKey.trim());
-        const hasStoredKey = keyStorage ? Boolean(keyStorage.get(`chat:${chatProvider}`)) : false;
-        if (!hasIncomingKey && !hasStoredKey) {
-          throw new Error('chatApiKey es requerida para el proveedor de chat seleccionado');
-        }
-      }
+      const transcriptionBaseUrl = payload.transcriptionBaseUrl ? String(payload.transcriptionBaseUrl).trim() : null;
+      const summaryBaseUrl = payload.summaryBaseUrl ? String(payload.summaryBaseUrl).trim() : null;
 
       const previousEmbeddingsModel = existing?.embeddings_model || '';
       const previousEmbeddingsProvider = existing?.embeddings_provider || '';
@@ -245,16 +244,20 @@ function createSettingsService(options) {
       if (existing) {
         db.run(
           `UPDATE settings
-           SET provider = ?, api_key = ?, output_dir = ?, language = ?, transcription_model = ?, summary_model = ?,
+           SET output_dir = ?, language = ?,
+               transcription_provider = ?, transcription_base_url = ?, transcription_model = ?,
+               summary_provider = ?, summary_base_url = ?, summary_model = ?,
                embeddings_provider = ?, embeddings_base_url = ?, embeddings_model = ?,
                chat_provider = ?, chat_base_url = ?, chat_model = ?, updated_at = ?
             WHERE id = ?`,
           [
-            payload.provider,
-            null,
             outputDir,
             payload.language,
+            payload.transcriptionProvider,
+            transcriptionBaseUrl,
             payload.transcriptionModel,
+            payload.summaryProvider,
+            summaryBaseUrl,
             payload.summaryModel,
             embeddingsProvider,
             embeddingsBaseUrl,
@@ -269,16 +272,22 @@ function createSettingsService(options) {
       } else {
         db.run(
           `INSERT INTO settings (
-             provider, api_key, output_dir, language, transcription_model, summary_model,
+             provider, api_key, output_dir, language,
+             transcription_provider, transcription_base_url, transcription_model,
+             summary_provider, summary_base_url, summary_model,
              embeddings_provider, embeddings_base_url, embeddings_model,
              chat_provider, chat_base_url, chat_model, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            payload.provider,
+            payload.transcriptionProvider,
             null,
             outputDir,
             payload.language,
+            payload.transcriptionProvider,
+            transcriptionBaseUrl,
             payload.transcriptionModel,
+            payload.summaryProvider,
+            summaryBaseUrl,
             payload.summaryModel,
             embeddingsProvider,
             embeddingsBaseUrl,
@@ -292,8 +301,11 @@ function createSettingsService(options) {
         );
       }
 
-      if (keyStorage && typeof payload.apiKey === 'string' && payload.apiKey.trim()) {
-        keyStorage.set(`provider:${payload.provider}`, payload.apiKey.trim());
+      if (keyStorage && typeof payload.transcriptionApiKey === 'string' && payload.transcriptionApiKey.trim()) {
+        keyStorage.set(`transcription:${payload.transcriptionProvider}`, payload.transcriptionApiKey.trim());
+      }
+      if (keyStorage && typeof payload.summaryApiKey === 'string' && payload.summaryApiKey.trim()) {
+        keyStorage.set(`summary:${payload.summaryProvider}`, payload.summaryApiKey.trim());
       }
       if (keyStorage && embeddingsProvider && typeof payload.embeddingsApiKey === 'string' && payload.embeddingsApiKey.trim()) {
         keyStorage.set(`embeddings:${embeddingsProvider}`, payload.embeddingsApiKey.trim());
@@ -328,7 +340,7 @@ function createSettingsService(options) {
       validateSettingsPayload(payload);
       return {
         ok: true,
-        message: `Provider ${payload.provider} validado localmente`,
+        message: 'Configuracion validada localmente',
       };
     },
   };

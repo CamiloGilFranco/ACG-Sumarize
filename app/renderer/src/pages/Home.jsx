@@ -8,13 +8,46 @@ import StatusBadge from '../components/StatusBadge';
 import EmbeddingsBadge from '../components/EmbeddingsBadge';
 import InlineBanner from '../components/InlineBanner';
 import ChatWidget from '../components/ChatWidget';
+import { formatDuration } from '../utils/format';
+
+const LANGUAGE_OPTIONS = [
+  { value: 'es', label: 'Español' },
+  { value: 'en', label: 'Inglés' },
+  { value: 'pt', label: 'Portugués' },
+  { value: 'fr', label: 'Francés' },
+  { value: 'de', label: 'Alemán' },
+  { value: 'it', label: 'Italiano' },
+  { value: 'ca', label: 'Catalán' },
+  { value: 'nl', label: 'Neerlandés' },
+  { value: 'ru', label: 'Ruso' },
+  { value: 'zh', label: 'Chino' },
+  { value: 'ja', label: 'Japonés' },
+  { value: 'ko', label: 'Coreano' },
+];
+
+const MAIN_PROVIDER_OPTIONS = [
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'ollama', label: 'Ollama' },
+  { value: 'custom', label: 'Custom' },
+];
+
+const EMBEDDINGS_PROVIDER_OPTIONS = [
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'ollama', label: 'Ollama' },
+  { value: 'custom', label: 'Custom' },
+];
 
 const initialSettings = {
-  provider: 'openai',
-  apiKey: '',
   outputDir: '',
   language: 'es',
+  transcriptionProvider: 'openai',
+  transcriptionApiKey: '',
+  transcriptionBaseUrl: '',
   transcriptionModel: 'whisper-1',
+  summaryProvider: 'openai',
+  summaryApiKey: '',
+  summaryBaseUrl: '',
   summaryModel: 'gpt-4o-mini',
   embeddingsProvider: 'openai',
   embeddingsApiKey: '',
@@ -37,118 +70,195 @@ const initialSession = {
 
 const ACTIVE_STATUSES = new Set(['recording', 'paused', 'processing']);
 
-function SettingsFields({ form, isCloud, onChange, apiKeyOptional }) {
-  const isChatCloud = form.chatProvider === 'openai' || form.chatProvider === 'anthropic';
+function needsApiKey(provider) {
+  return provider === 'openai' || provider === 'anthropic';
+}
+
+function getConfigWarnings(settings) {
+  if (!settings) return [];
+  const warnings = [];
+
+  if (!settings.transcriptionProvider || !settings.transcriptionModel) {
+    warnings.push('Falta configurar el modelo de transcripción.');
+  } else if (needsApiKey(settings.transcriptionProvider) && !settings.hasTranscriptionApiKey) {
+    warnings.push('Falta la API key de transcripción.');
+  }
+
+  if (!settings.summaryProvider || !settings.summaryModel) {
+    warnings.push('Falta configurar el modelo de resumen.');
+  } else if (needsApiKey(settings.summaryProvider) && !settings.hasSummaryApiKey) {
+    warnings.push('Falta la API key de resumen.');
+  }
+
+  if (!settings.chatProvider || !settings.chatModel) {
+    warnings.push('Falta configurar el modelo de chat con IA.');
+  } else if (needsApiKey(settings.chatProvider) && !settings.hasChatApiKey) {
+    warnings.push('Falta la API key de chat con IA.');
+  }
+
+  if (settings.embeddingsModel && needsApiKey(settings.embeddingsProvider) && !settings.hasEmbeddingsApiKey) {
+    warnings.push('Falta la API key de embeddings.');
+  }
+
+  return warnings;
+}
+
+function ProviderModelBlock({
+  title,
+  form,
+  onChange,
+  providerKey,
+  apiKeyKey,
+  baseUrlKey,
+  modelKey,
+  providerOptions,
+  modelPlaceholder,
+  apiKeyOptional,
+  hasSavedApiKey,
+}) {
+  const provider = form[providerKey];
+  const isCloud = provider === 'openai' || provider === 'anthropic';
+  const needsBaseUrl = provider === 'ollama' || provider === 'custom';
 
   return (
     <>
-      <label>
-        Proveedor
-        <select value={form.provider} onChange={onChange('provider')}>
-          <option value="openai">OpenAI</option>
-          <option value="anthropic">Anthropic</option>
-          <option value="ollama">Ollama</option>
-          <option value="custom">Custom</option>
-        </select>
-      </label>
-      {isCloud && (
-        <label>
-          {apiKeyOptional ? 'API key (opcional si ya existe)' : 'API key'}
-          <input type="password" value={form.apiKey} onChange={onChange('apiKey')} autoComplete="off" />
-        </label>
-      )}
-      <label>
-        Directorio de salida
-        <input type="text" value={form.outputDir} onChange={onChange('outputDir')} />
-      </label>
+      <h3>{title}</h3>
       <div className="form-grid-2">
         <label>
-          Idioma
-          <input type="text" value={form.language} onChange={onChange('language')} />
+          Proveedor
+          <select value={provider} onChange={onChange(providerKey)}>
+            {providerOptions.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
         </label>
         <label>
-          Modelo transcripción
-          <input type="text" value={form.transcriptionModel} onChange={onChange('transcriptionModel')} />
+          Modelo
+          <input type="text" value={form[modelKey]} onChange={onChange(modelKey)} placeholder={modelPlaceholder} />
         </label>
       </div>
+      {isCloud && (
+        <label>
+          <span className="field-label">
+            {apiKeyOptional ? 'API key (opcional si ya existe)' : 'API key'}
+            {hasSavedApiKey && (
+              <span className="key-saved-chip">
+                <Icon name="check" size={11} />
+                Guardada
+              </span>
+            )}
+          </span>
+          <input type="password" value={form[apiKeyKey]} onChange={onChange(apiKeyKey)} autoComplete="off" placeholder={hasSavedApiKey ? '••••••••' : ''} />
+        </label>
+      )}
+      {needsBaseUrl && (
+        <label>
+          URL base
+          <input type="text" value={form[baseUrlKey]} onChange={onChange(baseUrlKey)} placeholder="http://localhost:11434" />
+        </label>
+      )}
+    </>
+  );
+}
+
+function hasSavedKeyFor(settings, form, providerKey, hasKeyField) {
+  if (!settings) return false;
+  // The stored "hasXApiKey" flag reflects the provider that's actually persisted — only show
+  // the "Guardada" indicator while the form still matches that provider, since we don't know
+  // whether a key exists for a provider the user just switched to but hasn't saved yet.
+  return form[providerKey] === settings[providerKey] && Boolean(settings[hasKeyField]);
+}
+
+function SettingsFields({ form, settings, onChange, apiKeyOptional, onPickOutputDir }) {
+  return (
+    <>
       <label>
-        Modelo resumen
-        <input type="text" value={form.summaryModel} onChange={onChange('summaryModel')} />
+        Directorio de salida
+        <div className="field-picker">
+          <input
+            type="text"
+            value={form.outputDir}
+            onChange={onChange('outputDir')}
+            placeholder="Selecciona una carpeta"
+          />
+          <button type="button" className="btn btn-sm" onClick={onPickOutputDir}>
+            <Icon name="folder" size={14} />
+            Elegir carpeta
+          </button>
+        </div>
+      </label>
+      <label>
+        Idioma
+        <select value={form.language} onChange={onChange('language')}>
+          {LANGUAGE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
       </label>
 
       <hr className="settings-divider" />
-      <h3>Embeddings (indexado para el chat)</h3>
-      <label>
-        Proveedor de embeddings
-        <select value={form.embeddingsProvider} onChange={onChange('embeddingsProvider')}>
-          <option value="openai">OpenAI</option>
-          <option value="ollama">Ollama</option>
-          <option value="custom">Custom</option>
-        </select>
-      </label>
-      {form.embeddingsProvider === 'openai' && (
-        <label>
-          API key de embeddings
-          <input type="password" value={form.embeddingsApiKey} onChange={onChange('embeddingsApiKey')} autoComplete="off" />
-        </label>
-      )}
-      {(form.embeddingsProvider === 'ollama' || form.embeddingsProvider === 'custom') && (
-        <label>
-          URL base de embeddings
-          <input
-            type="text"
-            value={form.embeddingsBaseUrl}
-            onChange={onChange('embeddingsBaseUrl')}
-            placeholder="http://localhost:11434"
-          />
-        </label>
-      )}
-      <label>
-        Modelo de embeddings
-        <input
-          type="text"
-          value={form.embeddingsModel}
-          onChange={onChange('embeddingsModel')}
-          placeholder="text-embedding-3-small"
-        />
-      </label>
+      <ProviderModelBlock
+        title="Transcripción"
+        form={form}
+        onChange={onChange}
+        providerKey="transcriptionProvider"
+        apiKeyKey="transcriptionApiKey"
+        baseUrlKey="transcriptionBaseUrl"
+        modelKey="transcriptionModel"
+        providerOptions={MAIN_PROVIDER_OPTIONS}
+        modelPlaceholder="whisper-1"
+        apiKeyOptional={apiKeyOptional}
+        hasSavedApiKey={hasSavedKeyFor(settings, form, 'transcriptionProvider', 'hasTranscriptionApiKey')}
+      />
+
+      <hr className="settings-divider" />
+      <ProviderModelBlock
+        title="Resumen"
+        form={form}
+        onChange={onChange}
+        providerKey="summaryProvider"
+        apiKeyKey="summaryApiKey"
+        baseUrlKey="summaryBaseUrl"
+        modelKey="summaryModel"
+        providerOptions={MAIN_PROVIDER_OPTIONS}
+        modelPlaceholder="gpt-4o-mini"
+        apiKeyOptional={apiKeyOptional}
+        hasSavedApiKey={hasSavedKeyFor(settings, form, 'summaryProvider', 'hasSummaryApiKey')}
+      />
+
+      <hr className="settings-divider" />
+      <ProviderModelBlock
+        title="Embeddings (indexado para el chat)"
+        form={form}
+        onChange={onChange}
+        providerKey="embeddingsProvider"
+        apiKeyKey="embeddingsApiKey"
+        baseUrlKey="embeddingsBaseUrl"
+        modelKey="embeddingsModel"
+        providerOptions={EMBEDDINGS_PROVIDER_OPTIONS}
+        modelPlaceholder="text-embedding-3-small"
+        apiKeyOptional={apiKeyOptional}
+        hasSavedApiKey={hasSavedKeyFor(settings, form, 'embeddingsProvider', 'hasEmbeddingsApiKey')}
+      />
       <p className="hint">
         <Icon name="alert" size={15} />
         Cambiar el modelo de embeddings marcará las sesiones ya indexadas como "requiere reindexar".
       </p>
 
       <hr className="settings-divider" />
-      <h3>Chat con IA</h3>
-      <label>
-        Proveedor de chat
-        <select value={form.chatProvider} onChange={onChange('chatProvider')}>
-          <option value="openai">OpenAI</option>
-          <option value="anthropic">Anthropic</option>
-          <option value="ollama">Ollama</option>
-          <option value="custom">Custom</option>
-        </select>
-      </label>
-      {isChatCloud && (
-        <label>
-          API key de chat
-          <input type="password" value={form.chatApiKey} onChange={onChange('chatApiKey')} autoComplete="off" />
-        </label>
-      )}
-      {(form.chatProvider === 'ollama' || form.chatProvider === 'custom') && (
-        <label>
-          URL base de chat
-          <input
-            type="text"
-            value={form.chatBaseUrl}
-            onChange={onChange('chatBaseUrl')}
-            placeholder="http://localhost:11434"
-          />
-        </label>
-      )}
-      <label>
-        Modelo de chat
-        <input type="text" value={form.chatModel} onChange={onChange('chatModel')} placeholder="gpt-4o-mini" />
-      </label>
+      <ProviderModelBlock
+        title="Chat con IA"
+        form={form}
+        onChange={onChange}
+        providerKey="chatProvider"
+        apiKeyKey="chatApiKey"
+        baseUrlKey="chatBaseUrl"
+        modelKey="chatModel"
+        providerOptions={MAIN_PROVIDER_OPTIONS}
+        modelPlaceholder="gpt-4o-mini"
+        apiKeyOptional={apiKeyOptional}
+        hasSavedApiKey={hasSavedKeyFor(settings, form, 'chatProvider', 'hasChatApiKey')}
+      />
     </>
   );
 }
@@ -197,11 +307,15 @@ function HomePage() {
     } else {
       setForm((prev) => ({
         ...prev,
-        provider: existing.provider,
-        apiKey: '',
         outputDir: existing.outputDir,
         language: existing.language,
+        transcriptionProvider: existing.transcriptionProvider || 'openai',
+        transcriptionApiKey: '',
+        transcriptionBaseUrl: existing.transcriptionBaseUrl || '',
         transcriptionModel: existing.transcriptionModel,
+        summaryProvider: existing.summaryProvider || 'openai',
+        summaryApiKey: '',
+        summaryBaseUrl: existing.summaryBaseUrl || '',
         summaryModel: existing.summaryModel,
         embeddingsProvider: existing.embeddingsProvider || 'openai',
         embeddingsApiKey: '',
@@ -229,8 +343,6 @@ function HomePage() {
     };
   }, []);
 
-  const isCloud = form.provider === 'openai' || form.provider === 'anthropic';
-
   const onChange = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
   const onSessionChange = (key) => (event) =>
     setSessionForm((prev) => ({ ...prev, [key]: event.target.value }));
@@ -246,6 +358,17 @@ function HomePage() {
 
   const toggleIndexToChat = () => {
     setSessionForm((prev) => ({ ...prev, indexToChat: !prev.indexToChat }));
+  };
+
+  const pickOutputDir = async () => {
+    try {
+      const picked = await apiClient.pickOutputDir(form.outputDir);
+      if (picked?.path) {
+        setForm((prev) => ({ ...prev, outputDir: picked.path }));
+      }
+    } catch (e) {
+      setError(e.message);
+    }
   };
 
   const saveSettings = async (event) => {
@@ -366,6 +489,7 @@ function HomePage() {
 
   const isModalOpen = showSettings || showNewSessionModal || showUploadModal;
   const hasAnyReadySession = sessions.some((session) => session.embeddingsStatus === 'ready');
+  const configWarnings = getConfigWarnings(settings);
 
   return (
     <main className="app-shell">
@@ -394,6 +518,23 @@ function HomePage() {
 
       {!isModalOpen && <InlineBanner error={error} status={status} />}
 
+      {!isModalOpen && !loading && settings && configWarnings.length > 0 && (
+        <div className="banner banner-warning">
+          <Icon name="alert" size={16} />
+          <div className="banner-warning-body">
+            <strong>Configuración incompleta</strong>
+            <ul>
+              {configWarnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={openSettingsModal}>
+            Completar
+          </button>
+        </div>
+      )}
+
       {loading && (
         <div className="loading-row">
           <span className="spinner" />
@@ -405,10 +546,10 @@ function HomePage() {
         <section className="card onboarding-card">
           <div className="card-header">
             <h2>Configuración inicial</h2>
-            <p className="lead">Conecta un proveedor de transcripción para empezar a grabar reuniones.</p>
+            <p className="lead">Conecta tus proveedores de IA para empezar a grabar reuniones.</p>
           </div>
           <form className="settings-form" onSubmit={saveSettings}>
-            <SettingsFields form={form} isCloud={isCloud} onChange={onChange} apiKeyOptional={false} />
+            <SettingsFields form={form} settings={settings} onChange={onChange} apiKeyOptional={false} onPickOutputDir={pickOutputDir} />
             <button className="btn btn-primary" type="submit">Guardar configuración</button>
           </form>
         </section>
@@ -441,16 +582,14 @@ function HomePage() {
                 <article className="session-card" key={session.id}>
                   <div className="session-card-head">
                     <h4>{session.name}</h4>
-                    <StatusBadge status={session.status} />
+                    <div className="session-card-badges">
+                      <StatusBadge status={session.status} />
+                      {session.status === 'completed' && <EmbeddingsBadge status={session.embeddingsStatus} />}
+                    </div>
                   </div>
                   <div className="session-meta">
-                    <span><strong>Duración:</strong> {session.durationSeconds || 0}s</span>
+                    <span><strong>Duración:</strong> {formatDuration(session.durationSeconds)}</span>
                   </div>
-                  {session.status === 'completed' && (
-                    <div className="top-gap">
-                      <EmbeddingsBadge status={session.embeddingsStatus} />
-                    </div>
-                  )}
                   <div className="session-actions">
                     {ACTIVE_STATUSES.has(session.status) ? (
                       <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate(`/session/${session.id}/active`)}>
@@ -502,7 +641,7 @@ function HomePage() {
             </div>
             <InlineBanner error={error} status={status} />
             <form className="settings-form" onSubmit={saveSettings}>
-              <SettingsFields form={form} isCloud={isCloud} onChange={onChange} apiKeyOptional />
+              <SettingsFields form={form} settings={settings} onChange={onChange} apiKeyOptional onPickOutputDir={pickOutputDir} />
               <div className="button-row button-row-end top-gap">
                 <button type="button" className="btn" onClick={closeSettingsModal}>Cancelar</button>
                 <button className="btn btn-primary" type="submit">Guardar cambios</button>

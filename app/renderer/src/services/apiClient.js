@@ -4,6 +4,7 @@ export const apiClient = {
   getSettingsDefaults: () => window.api.settings.getDefaults(),
   saveSettings: (payload) => window.api.settings.save(payload),
   testProvider: (payload) => window.api.settings.testProvider(payload),
+  pickOutputDir: (currentPath) => window.api.settings.pickOutputDir({ currentPath }),
   listSessions: () => window.api.sessions.list(),
   createSession: (payload) => window.api.sessions.create(payload),
   createFromResource: (payload) => window.api.sessions.createFromResource(payload),

@@ -153,15 +153,19 @@ function createSessionsService(options) {
         output = await processManager.runPostProcessing({
           sessionDir: current.sessionDir,
           sessionName: current.name,
-          provider: current.providerUsed,
           audioPath: current.audioPath,
           sourcePath: current.sourcePath || current.audioPath,
           sourceType: current.sourceType || 'audio',
           ingestionMode: current.ingestionMode || 'live_capture',
           summaryContext: current.summaryContext || '',
-          apiKey: settings?.apiKey || '',
           language: settings?.language || 'es',
+          transcriptionProvider: settings?.transcriptionProvider || 'openai',
+          transcriptionApiKey: settings?.transcriptionApiKey || '',
+          transcriptionBaseUrl: settings?.transcriptionBaseUrl || '',
           transcriptionModel: settings?.transcriptionModel || 'whisper-1',
+          summaryProvider: settings?.summaryProvider || 'openai',
+          summaryApiKey: settings?.summaryApiKey || '',
+          summaryBaseUrl: settings?.summaryBaseUrl || '',
           summaryModel: settings?.summaryModel || 'gpt-4o-mini',
         });
       } else {
@@ -175,14 +179,23 @@ function createSessionsService(options) {
       }
 
       const updateAt = nowIso();
+      // Live recordings already have an accurate wall-clock duration set in stopRecording();
+      // only fall back to the ffmpeg-probed duration (from postprocessing) when that's missing,
+      // which is the case for uploaded resources (never had a "recording" phase).
+      const durationSeconds =
+        current.durationSeconds && current.durationSeconds > 0
+          ? current.durationSeconds
+          : output.durationSeconds || current.durationSeconds || null;
+
       db.run(
-        'UPDATE sessions SET status = ?, audio_path = ?, transcript_path = ?, summary_path = ?, metadata_path = ?, error_message = ?, updated_at = ? WHERE id = ?',
+        'UPDATE sessions SET status = ?, audio_path = ?, transcript_path = ?, summary_path = ?, metadata_path = ?, duration_seconds = ?, error_message = ?, updated_at = ? WHERE id = ?',
         [
           'completed',
           output.audioPath || current.audioPath,
           output.transcriptPath,
           output.summaryPath,
           output.metadataPath,
+          durationSeconds,
           output.audioConversionWarning || null,
           updateAt,
           sessionId,
@@ -283,7 +296,7 @@ function createSessionsService(options) {
           name,
           audioMode,
           'created',
-          settings.provider,
+          settings.transcriptionProvider,
           startedAt,
           micDeviceId,
           micDeviceLabel,
@@ -362,7 +375,7 @@ function createSessionsService(options) {
           name,
           sourceType,
           'processing',
-          settings.provider,
+          settings.transcriptionProvider,
           startedAt,
           null,
           null,

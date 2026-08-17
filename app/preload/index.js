@@ -7,6 +7,7 @@ const api = {
     getDefaults: () => ipcRenderer.invoke('settings:getDefaults'),
     save: (payload) => ipcRenderer.invoke('settings:save', payload),
     testProvider: (payload) => ipcRenderer.invoke('settings:testProvider', payload),
+    pickOutputDir: (payload) => ipcRenderer.invoke('settings:pickOutputDir', payload),
   },
   sessions: {
     list: () => ipcRenderer.invoke('sessions:list'),

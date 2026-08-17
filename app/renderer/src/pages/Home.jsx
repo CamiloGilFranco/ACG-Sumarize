@@ -5,6 +5,9 @@ import { cancelCapture, startCapture } from '../services/recordingService';
 import Icon from '../components/Icon';
 import Logo from '../components/Logo';
 import StatusBadge from '../components/StatusBadge';
+import EmbeddingsBadge from '../components/EmbeddingsBadge';
+import InlineBanner from '../components/InlineBanner';
+import ChatWidget from '../components/ChatWidget';
 
 const initialSettings = {
   provider: 'openai',
@@ -13,6 +16,14 @@ const initialSettings = {
   language: 'es',
   transcriptionModel: 'whisper-1',
   summaryModel: 'gpt-4o-mini',
+  embeddingsProvider: 'openai',
+  embeddingsApiKey: '',
+  embeddingsBaseUrl: '',
+  embeddingsModel: '',
+  chatProvider: 'openai',
+  chatApiKey: '',
+  chatBaseUrl: '',
+  chatModel: '',
 };
 
 const initialSession = {
@@ -21,31 +32,14 @@ const initialSession = {
   micDeviceId: '',
   micDeviceLabel: '',
   summaryContext: '',
+  indexToChat: false,
 };
 
 const ACTIVE_STATUSES = new Set(['recording', 'paused', 'processing']);
 
-function InlineBanner({ error, status }) {
-  if (!error && !status) return null;
-  return (
-    <>
-      {error && (
-        <p className="banner banner-error">
-          <Icon name="alert" size={16} />
-          {error}
-        </p>
-      )}
-      {status && (
-        <p className="banner banner-success">
-          <Icon name="check" size={16} />
-          {status}
-        </p>
-      )}
-    </>
-  );
-}
-
 function SettingsFields({ form, isCloud, onChange, apiKeyOptional }) {
+  const isChatCloud = form.chatProvider === 'openai' || form.chatProvider === 'anthropic';
+
   return (
     <>
       <label>
@@ -80,6 +74,80 @@ function SettingsFields({ form, isCloud, onChange, apiKeyOptional }) {
       <label>
         Modelo resumen
         <input type="text" value={form.summaryModel} onChange={onChange('summaryModel')} />
+      </label>
+
+      <hr className="settings-divider" />
+      <h3>Embeddings (indexado para el chat)</h3>
+      <label>
+        Proveedor de embeddings
+        <select value={form.embeddingsProvider} onChange={onChange('embeddingsProvider')}>
+          <option value="openai">OpenAI</option>
+          <option value="ollama">Ollama</option>
+          <option value="custom">Custom</option>
+        </select>
+      </label>
+      {form.embeddingsProvider === 'openai' && (
+        <label>
+          API key de embeddings
+          <input type="password" value={form.embeddingsApiKey} onChange={onChange('embeddingsApiKey')} autoComplete="off" />
+        </label>
+      )}
+      {(form.embeddingsProvider === 'ollama' || form.embeddingsProvider === 'custom') && (
+        <label>
+          URL base de embeddings
+          <input
+            type="text"
+            value={form.embeddingsBaseUrl}
+            onChange={onChange('embeddingsBaseUrl')}
+            placeholder="http://localhost:11434"
+          />
+        </label>
+      )}
+      <label>
+        Modelo de embeddings
+        <input
+          type="text"
+          value={form.embeddingsModel}
+          onChange={onChange('embeddingsModel')}
+          placeholder="text-embedding-3-small"
+        />
+      </label>
+      <p className="hint">
+        <Icon name="alert" size={15} />
+        Cambiar el modelo de embeddings marcará las sesiones ya indexadas como "requiere reindexar".
+      </p>
+
+      <hr className="settings-divider" />
+      <h3>Chat con IA</h3>
+      <label>
+        Proveedor de chat
+        <select value={form.chatProvider} onChange={onChange('chatProvider')}>
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="ollama">Ollama</option>
+          <option value="custom">Custom</option>
+        </select>
+      </label>
+      {isChatCloud && (
+        <label>
+          API key de chat
+          <input type="password" value={form.chatApiKey} onChange={onChange('chatApiKey')} autoComplete="off" />
+        </label>
+      )}
+      {(form.chatProvider === 'ollama' || form.chatProvider === 'custom') && (
+        <label>
+          URL base de chat
+          <input
+            type="text"
+            value={form.chatBaseUrl}
+            onChange={onChange('chatBaseUrl')}
+            placeholder="http://localhost:11434"
+          />
+        </label>
+      )}
+      <label>
+        Modelo de chat
+        <input type="text" value={form.chatModel} onChange={onChange('chatModel')} placeholder="gpt-4o-mini" />
       </label>
     </>
   );
@@ -135,6 +203,14 @@ function HomePage() {
         language: existing.language,
         transcriptionModel: existing.transcriptionModel,
         summaryModel: existing.summaryModel,
+        embeddingsProvider: existing.embeddingsProvider || 'openai',
+        embeddingsApiKey: '',
+        embeddingsBaseUrl: existing.embeddingsBaseUrl || '',
+        embeddingsModel: existing.embeddingsModel || '',
+        chatProvider: existing.chatProvider || 'openai',
+        chatApiKey: '',
+        chatBaseUrl: existing.chatBaseUrl || '',
+        chatModel: existing.chatModel || '',
       }));
     }
   };
@@ -143,6 +219,14 @@ function HomePage() {
     Promise.all([load(), loadDevices()])
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
+
+    const offEmbeddingsModelChanged = apiClient.onSettingsEmbeddingsModelChanged(() => {
+      load().catch(() => {});
+    });
+
+    return () => {
+      offEmbeddingsModelChanged();
+    };
   }, []);
 
   const isCloud = form.provider === 'openai' || form.provider === 'anthropic';
@@ -158,6 +242,10 @@ function HomePage() {
       micDeviceId: selected?.id || '',
       micDeviceLabel: selected?.label || '',
     }));
+  };
+
+  const toggleIndexToChat = () => {
+    setSessionForm((prev) => ({ ...prev, indexToChat: !prev.indexToChat }));
   };
 
   const saveSettings = async (event) => {
@@ -223,6 +311,7 @@ function HomePage() {
         name: sessionForm.name,
         resourcePath: resourceFile.path,
         summaryContext: sessionForm.summaryContext,
+        indexToChat: sessionForm.indexToChat,
       });
 
       setShowUploadModal(false);
@@ -276,6 +365,7 @@ function HomePage() {
   };
 
   const isModalOpen = showSettings || showNewSessionModal || showUploadModal;
+  const hasAnyReadySession = sessions.some((session) => session.embeddingsStatus === 'ready');
 
   return (
     <main className="app-shell">
@@ -356,6 +446,11 @@ function HomePage() {
                   <div className="session-meta">
                     <span><strong>Duración:</strong> {session.durationSeconds || 0}s</span>
                   </div>
+                  {session.status === 'completed' && (
+                    <div className="top-gap">
+                      <EmbeddingsBadge status={session.embeddingsStatus} />
+                    </div>
+                  )}
                   <div className="session-actions">
                     {ACTIVE_STATUSES.has(session.status) ? (
                       <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate(`/session/${session.id}/active`)}>
@@ -465,6 +560,20 @@ function HomePage() {
                   placeholder="Ej: Reunión de seguimiento. Prioriza bloqueos, acuerdos y responsables."
                 />
               </label>
+              <div className="mute-row">
+                <span className="mute-row-label">
+                  <Icon name="chat" size={16} />
+                  Indexar para el chat con IA
+                </span>
+                <button
+                  type="button"
+                  className={sessionForm.indexToChat ? 'switch on' : 'switch off'}
+                  role="switch"
+                  aria-checked={sessionForm.indexToChat}
+                  aria-label="Indexar para el chat con IA"
+                  onClick={toggleIndexToChat}
+                />
+              </div>
               <div className="button-row button-row-end top-gap">
                 <button type="button" className="btn" onClick={() => loadDevices().catch((e) => setError(e.message))}>
                   <Icon name="refresh" size={15} />
@@ -517,6 +626,21 @@ function HomePage() {
                 />
               </label>
 
+              <div className="mute-row">
+                <span className="mute-row-label">
+                  <Icon name="chat" size={16} />
+                  Indexar para el chat con IA
+                </span>
+                <button
+                  type="button"
+                  className={sessionForm.indexToChat ? 'switch on' : 'switch off'}
+                  role="switch"
+                  aria-checked={sessionForm.indexToChat}
+                  aria-label="Indexar para el chat con IA"
+                  onClick={toggleIndexToChat}
+                />
+              </div>
+
               <div className="button-row button-row-end top-gap">
                 <button type="button" className="btn" onClick={closeUploadModal}>Cancelar</button>
                 <button type="submit" className="btn btn-primary">Procesar recurso</button>
@@ -524,6 +648,15 @@ function HomePage() {
             </form>
           </section>
         </div>
+      )}
+
+      {settings && (
+        <ChatWidget
+          scope="global"
+          sessionId={null}
+          hasAnyReadySession={hasAnyReadySession}
+          onOpenSettings={openSettingsModal}
+        />
       )}
     </main>
   );

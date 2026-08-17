@@ -71,6 +71,12 @@ function mapSession(row) {
     metadataPath: row.metadata_path,
     errorCode: row.error_code,
     errorMessage: row.error_message,
+    indexToChat: Boolean(row.index_to_chat),
+    embeddingsStatus: row.embeddings_status,
+    embeddingsError: row.embeddings_error,
+    embeddingsIndexedAt: row.embeddings_indexed_at,
+    embeddingsModelUsed: row.embeddings_model_used,
+    embeddingsProviderUsed: row.embeddings_provider_used,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -80,6 +86,7 @@ function createSessionsService(options) {
   const db = options?.db;
   const settingsService = options?.settingsService;
   const processManager = options?.processManager;
+  const ragService = options?.ragService;
   const persist = options?.persist;
   const emit = options?.emit;
   const activeRecordings = new Map();
@@ -190,6 +197,17 @@ function createSessionsService(options) {
         emit('session:statusChanged', { sessionId, status: 'completed' });
         emit('processing:completed', { sessionId });
       }
+
+      if (ragService) {
+        if (current.indexToChat) {
+          ragService.indexSession(sessionId).catch(() => {});
+        } else {
+          db.run('UPDATE sessions SET embeddings_status = ? WHERE id = ?', ['not_requested', sessionId]);
+          if (typeof persist === 'function') {
+            persist();
+          }
+        }
+      }
     } catch (error) {
       const updateAt = nowIso();
       db.run(
@@ -229,6 +247,7 @@ function createSessionsService(options) {
       const systemSourceId = payload?.systemSourceId || null;
       const systemSourceLabel = payload?.systemSourceLabel || null;
       const summaryContext = payload?.summaryContext ? String(payload.summaryContext).trim().slice(0, 2000) : null;
+      const indexToChat = payload?.indexToChat ? 1 : 0;
 
       if (!name || name.length < 3 || name.length > 120) {
         throw new Error('El nombre de sesion debe tener entre 3 y 120 caracteres');
@@ -257,8 +276,8 @@ function createSessionsService(options) {
           summary_context, ingestion_mode, source_path, source_type,
           ended_at, duration_seconds, session_dir, audio_path,
           transcript_path, summary_path, metadata_path,
-          error_code, error_message, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          error_code, error_message, created_at, updated_at, index_to_chat
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           sessionId,
           name,
@@ -285,6 +304,7 @@ function createSessionsService(options) {
           null,
           startedAt,
           startedAt,
+          indexToChat,
         ]
       );
 
@@ -299,6 +319,7 @@ function createSessionsService(options) {
       const name = payload?.name?.trim();
       const resourcePath = payload?.resourcePath;
       const summaryContext = payload?.summaryContext ? String(payload.summaryContext).trim().slice(0, 2000) : null;
+      const indexToChat = payload?.indexToChat ? 1 : 0;
 
       if (!name || name.length < 3 || name.length > 120) {
         throw new Error('El nombre de sesion debe tener entre 3 y 120 caracteres');
@@ -334,8 +355,8 @@ function createSessionsService(options) {
           summary_context, ingestion_mode, source_path, source_type,
           ended_at, duration_seconds, session_dir, audio_path,
           transcript_path, summary_path, metadata_path,
-          error_code, error_message, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          error_code, error_message, created_at, updated_at, index_to_chat
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           sessionId,
           name,
@@ -362,6 +383,7 @@ function createSessionsService(options) {
           null,
           startedAt,
           startedAt,
+          indexToChat,
         ]
       );
 
@@ -557,6 +579,10 @@ function createSessionsService(options) {
 
       if (typeof persist === 'function') {
         persist();
+      }
+
+      if (ragService) {
+        ragService.deleteSessionVectors(sessionId).catch(() => {});
       }
 
       if (typeof emit === 'function') {

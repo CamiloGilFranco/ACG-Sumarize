@@ -3,6 +3,7 @@ import json
 import mimetypes
 import shutil
 import subprocess
+import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -433,6 +434,262 @@ def run_postprocess(args):
     )
 
 
+def _openai_compatible_embed(texts, base_url, api_key, model):
+    url = base_url.rstrip("/") + "/v1/embeddings"
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    body = json.dumps({"input": texts, "model": model}).encode("utf-8")
+
+    req = request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with request.urlopen(req, timeout=120) as resp:
+            data = _read_json_response(resp)
+    except error.HTTPError as http_error:
+        detail = http_error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Error embeddings: {detail}") from http_error
+
+    items = sorted(data.get("data", []), key=lambda item: item.get("index", 0))
+    return [item.get("embedding") for item in items]
+
+
+def _ollama_embed(texts, base_url, model):
+    url = base_url.rstrip("/") + "/api/embed"
+    body = json.dumps({"model": model, "input": texts}).encode("utf-8")
+
+    req = request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with request.urlopen(req, timeout=120) as resp:
+            data = _read_json_response(resp)
+    except error.HTTPError as http_error:
+        detail = http_error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Error embeddings Ollama: {detail}") from http_error
+
+    return data.get("embeddings", [])
+
+
+def run_embed(args):
+    payload = json.loads(sys.stdin.read() or "{}")
+    texts = payload.get("texts") or []
+
+    if not texts:
+        print(json.dumps({"embeddings": []}))
+        return
+
+    try:
+        provider = args.embeddings_provider
+        if provider == "openai":
+            if not args.embeddings_api_key:
+                raise ValueError("Falta API key de embeddings")
+            embeddings = _openai_compatible_embed(texts, "https://api.openai.com", args.embeddings_api_key, args.embeddings_model)
+        elif provider == "ollama":
+            base_url = args.embeddings_base_url or "http://localhost:11434"
+            embeddings = _ollama_embed(texts, base_url, args.embeddings_model)
+        elif provider == "custom":
+            if not args.embeddings_base_url:
+                raise ValueError("Falta URL base para proveedor custom de embeddings")
+            embeddings = _openai_compatible_embed(texts, args.embeddings_base_url, args.embeddings_api_key, args.embeddings_model)
+        else:
+            raise ValueError(f"Proveedor de embeddings no soportado: {provider}")
+
+        print(json.dumps({"embeddings": embeddings}))
+    except Exception as embed_error:
+        print(json.dumps({"error": str(embed_error)}))
+        sys.exit(1)
+
+
+def _sse_data_lines(resp):
+    for raw_line in resp:
+        line = raw_line.decode("utf-8", errors="replace").strip()
+        if not line or not line.startswith("data:"):
+            continue
+        data_str = line[len("data:"):].strip()
+        if data_str == "[DONE]":
+            return
+        yield data_str
+
+
+def _stream_openai_compatible(base_url, api_key, model, messages):
+    url = base_url.rstrip("/") + "/v1/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    body = json.dumps({"model": model, "messages": messages, "stream": True}).encode("utf-8")
+
+    req = request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        resp = request.urlopen(req, timeout=180)
+    except error.HTTPError as http_error:
+        detail = http_error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Error chat: {detail}") from http_error
+
+    with resp:
+        for data_str in _sse_data_lines(resp):
+            try:
+                event = json.loads(data_str)
+            except json.JSONDecodeError:
+                continue
+            choices = event.get("choices") or []
+            if not choices:
+                continue
+            delta = choices[0].get("delta") or {}
+            text = delta.get("content")
+            if text:
+                yield text
+
+
+def _stream_anthropic(api_key, model, system_prompt, messages):
+    if not api_key:
+        raise ValueError("Falta API key de Anthropic para el chat")
+
+    url = "https://api.anthropic.com/v1/messages"
+    headers = {
+        "Content-Type": "application/json",
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+    }
+    body = json.dumps(
+        {
+            "model": model,
+            "max_tokens": 1024,
+            "system": system_prompt,
+            "messages": messages,
+            "stream": True,
+        }
+    ).encode("utf-8")
+
+    req = request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        resp = request.urlopen(req, timeout=180)
+    except error.HTTPError as http_error:
+        detail = http_error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Error chat Anthropic: {detail}") from http_error
+
+    with resp:
+        current_event = None
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line:
+                current_event = None
+                continue
+            if line.startswith("event:"):
+                current_event = line[len("event:"):].strip()
+                continue
+            if line.startswith("data:"):
+                data_str = line[len("data:"):].strip()
+                try:
+                    event_data = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+                if current_event == "content_block_delta":
+                    delta = event_data.get("delta") or {}
+                    if delta.get("type") == "text_delta":
+                        text = delta.get("text")
+                        if text:
+                            yield text
+                elif current_event == "message_stop":
+                    return
+
+
+def _stream_ollama(base_url, model, messages):
+    url = base_url.rstrip("/") + "/api/chat"
+    body = json.dumps({"model": model, "messages": messages, "stream": True}).encode("utf-8")
+
+    req = request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        resp = request.urlopen(req, timeout=180)
+    except error.HTTPError as http_error:
+        detail = http_error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Error chat Ollama: {detail}") from http_error
+
+    with resp:
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            message = event.get("message") or {}
+            text = message.get("content")
+            if text:
+                yield text
+            if event.get("done"):
+                return
+
+
+def _build_context_block(context_items):
+    if not context_items:
+        return "No hay fragmentos de contexto disponibles."
+    parts = []
+    for item in context_items:
+        session_name = item.get("sessionName", "Sesion desconocida")
+        source = item.get("source", "")
+        text = item.get("text", "")
+        parts.append(f"[Sesion: {session_name} | {source}]\n{text}")
+    return "\n\n".join(parts)
+
+
+def _history_messages(history):
+    return [
+        {"role": item.get("role"), "content": item.get("content")}
+        for item in history or []
+        if item.get("role") in ("user", "assistant") and item.get("content")
+    ]
+
+
+def run_chat_stream(args):
+    payload = json.loads(sys.stdin.read() or "{}")
+    question = payload.get("question", "")
+    context_items = payload.get("context", [])
+    history = payload.get("history", [])
+
+    system_prompt = (
+        "Eres un asistente que responde preguntas sobre reuniones grabadas y resumidas. "
+        "Responde solo con base en el CONTEXTO proporcionado, citando el nombre de la sesion "
+        "de la que proviene cada dato relevante. Si el contexto no tiene informacion suficiente "
+        "para responder, dilo explicitamente en espanol en vez de inventar datos.\n\n"
+        f"CONTEXTO:\n{_build_context_block(context_items)}"
+    )
+
+    try:
+        provider = args.chat_provider
+        model = args.chat_model
+
+        if provider == "anthropic":
+            messages = _history_messages(history)
+            messages.append({"role": "user", "content": question})
+            stream = _stream_anthropic(args.chat_api_key, model, system_prompt, messages)
+        elif provider == "ollama":
+            base_url = args.chat_base_url or "http://localhost:11434"
+            messages = [{"role": "system", "content": system_prompt}]
+            messages.extend(_history_messages(history))
+            messages.append({"role": "user", "content": question})
+            stream = _stream_ollama(base_url, model, messages)
+        elif provider in ("openai", "custom"):
+            base_url = "https://api.openai.com" if provider == "openai" else args.chat_base_url
+            if provider == "custom" and not base_url:
+                raise ValueError("Falta URL base para proveedor custom de chat")
+            messages = [{"role": "system", "content": system_prompt}]
+            messages.extend(_history_messages(history))
+            messages.append({"role": "user", "content": question})
+            stream = _stream_openai_compatible(base_url, args.chat_api_key, model, messages)
+        else:
+            raise ValueError(f"Proveedor de chat no soportado: {provider}")
+
+        for fragment in stream:
+            print(json.dumps({"type": "delta", "text": fragment}))
+            sys.stdout.flush()
+
+        print(json.dumps({"type": "done"}))
+        sys.stdout.flush()
+    except Exception as chat_error:
+        print(json.dumps({"type": "error", "message": str(chat_error)}))
+        sys.stdout.flush()
+        sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--task", required=True)
@@ -449,10 +706,26 @@ def main():
     parser.add_argument("--summary-model", default="gpt-4o-mini")
     parser.add_argument("--summary-context", default="")
     parser.add_argument("--ffmpeg-path", default="")
+    parser.add_argument("--embeddings-provider", default="")
+    parser.add_argument("--embeddings-api-key", default="")
+    parser.add_argument("--embeddings-base-url", default="")
+    parser.add_argument("--embeddings-model", default="")
+    parser.add_argument("--chat-provider", default="")
+    parser.add_argument("--chat-api-key", default="")
+    parser.add_argument("--chat-base-url", default="")
+    parser.add_argument("--chat-model", default="")
     args = parser.parse_args()
 
     if args.task == "postprocess":
         run_postprocess(args)
+        return
+
+    if args.task == "embed":
+        run_embed(args)
+        return
+
+    if args.task == "chat-stream":
+        run_chat_stream(args)
         return
 
     raise ValueError(f"Unsupported task: {args.task}")

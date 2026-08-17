@@ -4,9 +4,12 @@ const { createDatabaseService } = require('./services/db.service');
 const { createSettingsService } = require('./services/settings.service');
 const { createSessionsService } = require('./services/sessions.service');
 const { createProcessManagerService } = require('./services/process-manager.service');
+const { createVectorStoreService } = require('./services/vector-store.service');
+const { createRagService } = require('./services/rag.service');
 const { createKeyStorage } = require('./security/key-storage');
 const { registerSettingsIpc } = require('./ipc/settings.ipc');
 const { registerSessionsIpc } = require('./ipc/sessions.ipc');
+const { registerChatIpc } = require('./ipc/chat.ipc');
 const { getProjectRoot } = require('./utils/paths');
 
 const isDev = !app.isPackaged;
@@ -32,6 +35,7 @@ function registerIpcHandlers(services) {
 
   registerSettingsIpc(ipcMain, services);
   registerSessionsIpc(ipcMain, services);
+  registerChatIpc(ipcMain, services);
 }
 
 function createMainWindow() {
@@ -92,16 +96,28 @@ app.whenReady().then(async () => {
     defaultOutputDir: outputDirPath,
     persist: databaseService.save,
     keyStorage,
+    emit: emitToRenderer,
+  });
+  const processManager = createProcessManagerService({ projectRoot: getProjectRoot() });
+  const vectorStoreService = await createVectorStoreService({ dataDirPath });
+  const ragService = createRagService({
+    db: databaseService.db,
+    settingsService,
+    processManager,
+    vectorStore: vectorStoreService,
+    persist: databaseService.save,
+    emit: emitToRenderer,
   });
   const sessionsService = createSessionsService({
     db: databaseService.db,
     settingsService,
-    processManager: createProcessManagerService({ projectRoot: getProjectRoot() }),
+    processManager,
+    ragService,
     persist: databaseService.save,
     emit: emitToRenderer,
   });
 
-  registerIpcHandlers({ settings: settingsService, sessions: sessionsService });
+  registerIpcHandlers({ settings: settingsService, sessions: sessionsService, rag: ragService, emitToRenderer });
   createMainWindow();
 
   app.on('activate', () => {

@@ -28,6 +28,10 @@ const api = {
   resources: {
     pickFile: () => ipcRenderer.invoke('resources:pickFile'),
   },
+  chat: {
+    ask: (payload) => ipcRenderer.invoke('chat:ask', payload),
+    reindexSession: (payload) => ipcRenderer.invoke('chat:reindexSession', payload),
+  },
   events: {
     onSessionRecordingTick: (handler) => {
       const listener = (_event, payload) => handler(payload);
@@ -43,6 +47,36 @@ const api = {
       const listener = (_event, payload) => handler(payload);
       ipcRenderer.on('processing:completed', listener);
       return () => ipcRenderer.removeListener('processing:completed', listener);
+    },
+    onSessionEmbeddingsStatusChanged: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('session:embeddingsStatusChanged', listener);
+      return () => ipcRenderer.removeListener('session:embeddingsStatusChanged', listener);
+    },
+    onSettingsEmbeddingsModelChanged: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('settings:embeddingsModelChanged', listener);
+      return () => ipcRenderer.removeListener('settings:embeddingsModelChanged', listener);
+    },
+    onChatDelta: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('chat:delta', listener);
+      return () => ipcRenderer.removeListener('chat:delta', listener);
+    },
+    onChatSources: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('chat:sources', listener);
+      return () => ipcRenderer.removeListener('chat:sources', listener);
+    },
+    onChatDone: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('chat:done', listener);
+      return () => ipcRenderer.removeListener('chat:done', listener);
+    },
+    onChatError: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('chat:error', listener);
+      return () => ipcRenderer.removeListener('chat:error', listener);
     },
   },
 };

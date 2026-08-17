@@ -3,7 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
 import Icon from '../components/Icon';
 import StatusBadge from '../components/StatusBadge';
+import EmbeddingsBadge from '../components/EmbeddingsBadge';
 import Markdown from '../components/Markdown';
+import ChatWidget from '../components/ChatWidget';
 
 function SessionDetailPage() {
   const { sessionId } = useParams();
@@ -13,6 +15,7 @@ function SessionDetailPage() {
   const [summary, setSummary] = useState('');
   const [audioSrc, setAudioSrc] = useState('');
   const [error, setError] = useState('');
+  const [reindexing, setReindexing] = useState(false);
 
   const refresh = async () => {
     const item = await apiClient.getSessionById(sessionId);
@@ -58,6 +61,19 @@ function SessionDetailPage() {
 
   useEffect(() => {
     refresh().catch((e) => setError(e.message));
+
+    const offEmbeddingsStatus = apiClient.onSessionEmbeddingsStatusChanged((payload) => {
+      if (payload?.sessionId !== sessionId) return;
+      setSession((prev) => (prev ? { ...prev, embeddingsStatus: payload.status, embeddingsError: payload.error } : prev));
+    });
+    const offEmbeddingsModelChanged = apiClient.onSettingsEmbeddingsModelChanged(() => {
+      refresh().catch(() => {});
+    });
+
+    return () => {
+      offEmbeddingsStatus();
+      offEmbeddingsModelChanged();
+    };
   }, [sessionId]);
 
   const remove = async () => {
@@ -68,6 +84,18 @@ function SessionDetailPage() {
     navigate('/');
   };
 
+  const reindex = async () => {
+    setReindexing(true);
+    setError('');
+    try {
+      await apiClient.reindexSessionEmbeddings(sessionId);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setReindexing(false);
+    }
+  };
+
   if (!session) {
     return (
       <main className="app-shell">
@@ -76,6 +104,9 @@ function SessionDetailPage() {
       </main>
     );
   }
+
+  const embeddingsActionLabel =
+    session.embeddingsStatus === 'error' || session.embeddingsStatus === 'stale' ? 'Reintentar indexación' : 'Indexar para el chat';
 
   return (
     <main className="app-shell">
@@ -132,6 +163,30 @@ function SessionDetailPage() {
           )}
         </div>
 
+        {session.status === 'completed' && (
+          <div className="mute-row">
+            <span className="mute-row-label">
+              <Icon name="chat" size={16} />
+              Índice del chat
+            </span>
+            <div className="button-row" style={{ alignItems: 'center' }}>
+              <EmbeddingsBadge status={session.embeddingsStatus} />
+              {session.embeddingsStatus !== 'indexing' && session.embeddingsStatus !== 'ready' && (
+                <button type="button" className="btn btn-sm" onClick={reindex} disabled={reindexing}>
+                  <Icon name="refresh" size={14} />
+                  {reindexing ? 'Indexando…' : embeddingsActionLabel}
+                </button>
+              )}
+              {session.embeddingsStatus === 'ready' && (
+                <button type="button" className="btn btn-sm btn-ghost" onClick={reindex} disabled={reindexing}>
+                  <Icon name="refresh" size={14} />
+                  {reindexing ? 'Indexando…' : 'Reindexar'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="button-row top-gap">
           <button type="button" className="btn" onClick={() => apiClient.openPath(session.sessionDir)}>
             <Icon name="folder" size={15} />
@@ -175,6 +230,16 @@ function SessionDetailPage() {
           <Markdown content={summary} emptyLabel="Sin resumen disponible." />
         </div>
       </section>
+
+      {session.status === 'completed' && (
+        <ChatWidget
+          scope="session"
+          sessionId={session.id}
+          sessionName={session.name}
+          embeddingsReady={session.embeddingsStatus === 'ready'}
+          embeddingsStatusHint={session.embeddingsStatus}
+        />
+      )}
     </main>
   );
 }

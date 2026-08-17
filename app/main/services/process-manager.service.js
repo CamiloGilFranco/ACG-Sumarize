@@ -12,6 +12,11 @@ function runCommand(command, args, options = {}) {
     let stdout = '';
     let stderr = '';
 
+    if (typeof options.stdin === 'string') {
+      child.stdin.write(options.stdin);
+      child.stdin.end();
+    }
+
     child.stdout.on('data', (chunk) => {
       stdout += chunk.toString();
     });
@@ -27,6 +32,74 @@ function runCommand(command, args, options = {}) {
         return;
       }
       resolve({ stdout, stderr });
+    });
+  });
+}
+
+function runStreamingCommand(command, args, options = {}) {
+  const onEvent = options.onEvent || (() => {});
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      windowsHide: true,
+    });
+
+    let buffer = '';
+    let stderr = '';
+    let settled = false;
+
+    const settleResolve = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const settleReject = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    if (typeof options.stdin === 'string') {
+      child.stdin.write(options.stdin);
+      child.stdin.end();
+    }
+
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk.toString('utf-8');
+      let newlineIndex;
+      while ((newlineIndex = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newlineIndex).trim();
+        buffer = buffer.slice(newlineIndex + 1);
+        if (!line) continue;
+
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch (_error) {
+          continue;
+        }
+
+        onEvent(event);
+        if (event.type === 'done') {
+          settleResolve();
+        } else if (event.type === 'error') {
+          settleReject(new Error(event.message || 'Error en streaming'));
+        }
+      }
+    });
+
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+
+    child.on('error', (error) => settleReject(error));
+    child.on('close', (code) => {
+      if (settled) return;
+      if (code !== 0) {
+        settleReject(new Error(stderr || `Command failed with code ${code}`));
+        return;
+      }
+      settleResolve();
     });
   });
 }
@@ -78,6 +151,70 @@ function createProcessManagerService(options = {}) {
       const lines = output.split(/\r?\n/).filter(Boolean);
       const lastLine = lines[lines.length - 1];
       return JSON.parse(lastLine);
+    },
+
+    async runEmbeddings(payload) {
+      const args = [
+        pythonMainPath,
+        '--task',
+        'embed',
+        '--session-dir',
+        payload.sessionDir || projectRoot,
+        '--session-name',
+        payload.sessionName || 'embeddings',
+        '--embeddings-provider',
+        payload.embeddingsProvider || '',
+        '--embeddings-api-key',
+        payload.embeddingsApiKey || '',
+        '--embeddings-base-url',
+        payload.embeddingsBaseUrl || '',
+        '--embeddings-model',
+        payload.embeddingsModel || '',
+      ];
+
+      const result = await runCommand('python', args, {
+        cwd: projectRoot,
+        stdin: JSON.stringify({ texts: payload.texts || [] }),
+      });
+      const output = result.stdout.trim();
+      if (!output) {
+        throw new Error('Python worker returned empty output');
+      }
+
+      const lines = output.split(/\r?\n/).filter(Boolean);
+      const lastLine = lines[lines.length - 1];
+      return JSON.parse(lastLine);
+    },
+
+    runChatStream(payload, onEvent) {
+      const args = [
+        '-u',
+        pythonMainPath,
+        '--task',
+        'chat-stream',
+        '--session-dir',
+        projectRoot,
+        '--session-name',
+        'chat',
+        '--chat-provider',
+        payload.provider || '',
+        '--chat-api-key',
+        payload.apiKey || '',
+        '--chat-base-url',
+        payload.baseUrl || '',
+        '--chat-model',
+        payload.model || '',
+      ];
+
+      return runStreamingCommand('python', args, {
+        cwd: projectRoot,
+        stdin: JSON.stringify({
+          question: payload.question || '',
+          context: payload.context || [],
+          history: payload.history || [],
+        }),
+        onEvent,
+      });
     },
   };
 }

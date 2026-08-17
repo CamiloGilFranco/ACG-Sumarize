@@ -56,6 +56,18 @@ function runMigrations(db) {
     'ALTER TABLE sessions ADD COLUMN ingestion_mode TEXT',
     'ALTER TABLE sessions ADD COLUMN source_path TEXT',
     'ALTER TABLE sessions ADD COLUMN source_type TEXT',
+    'ALTER TABLE settings ADD COLUMN embeddings_provider TEXT',
+    'ALTER TABLE settings ADD COLUMN embeddings_base_url TEXT',
+    'ALTER TABLE settings ADD COLUMN embeddings_model TEXT',
+    'ALTER TABLE settings ADD COLUMN chat_provider TEXT',
+    'ALTER TABLE settings ADD COLUMN chat_base_url TEXT',
+    'ALTER TABLE settings ADD COLUMN chat_model TEXT',
+    'ALTER TABLE sessions ADD COLUMN index_to_chat INTEGER',
+    'ALTER TABLE sessions ADD COLUMN embeddings_status TEXT',
+    'ALTER TABLE sessions ADD COLUMN embeddings_error TEXT',
+    'ALTER TABLE sessions ADD COLUMN embeddings_indexed_at TEXT',
+    'ALTER TABLE sessions ADD COLUMN embeddings_model_used TEXT',
+    'ALTER TABLE sessions ADD COLUMN embeddings_provider_used TEXT',
   ];
   alterStatements.forEach((statement) => {
     try {

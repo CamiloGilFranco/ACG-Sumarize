@@ -968,6 +968,165 @@
   padding: var(--space-5) 0;
 }
 
+/* ==========================================================================
+   Settings sections
+   ========================================================================== */
+
+.settings-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+/* ==========================================================================
+   Chat widget (FAB + slide-in panel)
+   ========================================================================== */
+
+.chat-fab {
+  position: fixed;
+  right: var(--space-5);
+  bottom: var(--space-5);
+  z-index: 30;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  box-shadow: var(--shadow-lg);
+}
+
+.chat-fab:hover {
+  background: linear-gradient(155deg, var(--accent-strong), var(--accent));
+  border-color: transparent;
+  color: var(--accent-contrast);
+  filter: brightness(1.08);
+}
+
+.chat-panel {
+  position: fixed;
+  right: var(--space-5);
+  bottom: calc(56px + var(--space-3) + var(--space-5));
+  z-index: 30;
+  width: min(400px, calc(100vw - 48px));
+  max-height: min(600px, calc(100vh - 140px));
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: chat-panel-in 0.16s var(--ease);
+}
+
+@keyframes chat-panel-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.chat-panel-head {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.chat-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.chat-panel-footer {
+  border-top: 1px solid var(--border);
+  padding: var(--space-3);
+  flex: none;
+}
+
+.chat-input-row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.chat-input-row input {
+  flex: 1;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  font-size: 0.9rem;
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+
+.chat-input-row input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.chat-message {
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.chat-message-user {
+  align-self: flex-end;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.chat-message-assistant {
+  align-self: flex-start;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+}
+
+.chat-message-error {
+  margin: 0;
+  color: var(--danger);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.chat-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: var(--space-2);
+}
+
+.chat-source-chip {
+  font-size: 0.7rem;
+  font-weight: 650;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.chat-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  padding: var(--space-5) var(--space-4);
+}
+
 @media (max-width: 560px) {
   .app-shell {
     padding: var(--space-4) var(--space-3) var(--space-5);
@@ -979,5 +1138,17 @@
 
   .timer-value {
     font-size: 1.9rem;
+  }
+
+  .chat-panel {
+    right: var(--space-3);
+    left: var(--space-3);
+    width: auto;
+    bottom: calc(56px + var(--space-3) + var(--space-3));
+  }
+
+  .chat-fab {
+    right: var(--space-3);
+    bottom: var(--space-3);
   }
 }

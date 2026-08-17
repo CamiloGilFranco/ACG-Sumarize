@@ -16,6 +16,8 @@ const PATHS = {
   check: 'm5 12.5 4.5 4.5L19 7',
   alert: 'M12 9v4.5M12 16.5h.01M10.6 4.3 2.9 18a1.6 1.6 0 0 0 1.4 2.4h15.4a1.6 1.6 0 0 0 1.4-2.4L13.4 4.3a1.6 1.6 0 0 0-2.8 0Z',
   file: 'M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z M13.5 3.5V8H18',
+  chat: 'M4 5.5h16v10.5H9l-3.5 3.5V16H4Z M8 9.5h8M8 12.5h5',
+  send: 'M4 12 20 4l-6 16-2.5-7L4 12Z',
 };
 
 function Icon({ name, size = 18, strokeWidth = 1.75, className, ...rest }) {

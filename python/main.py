@@ -240,25 +240,46 @@ def openai_summarize(transcript_text, api_key, model, summary_context=""):
         raise ValueError("Falta API key de OpenAI para resumir")
 
     system_prompt = (
-        "Eres un asistente que resume reuniones en espanol de forma estructurada y fiel al contenido."
-    )
-    user_prompt = (
-        "Genera un resumen con estas secciones exactas en markdown:\n"
-        "## Resumen general\n"
-        "## Objetivos\n"
-        "## Temas tratados\n"
-        "## Problematicas\n"
-        "## Acuerdos\n"
-        "## Pendientes\n"
-        "Si una seccion no aparece en la conversacion, escribe 'No identificado en la conversacion'.\n\n"
-        f"Transcripcion:\n{transcript_text}"
+        "Eres un asistente experto en resumir reuniones de trabajo en espanol. Tu resumen debe ser "
+        "completo, detallado y absolutamente fiel al contenido de la transcripcion: nunca inventes "
+        "datos, nombres, cifras ni decisiones que no esten presentes en ella. No seas generico ni "
+        "breve por defecto: cubre todos los temas, participantes y detalles relevantes que aparezcan "
+        "en la conversacion. Responde siempre en markdown bien formateado, usando tablas cuando "
+        "resulten la forma mas clara de presentar la informacion (por ejemplo, listas de actividades "
+        "por persona)."
     )
 
-    if summary_context and summary_context.strip():
-        user_prompt += (
-            "\n\nContexto y expectativas del usuario para el resumen:\n"
-            f"{summary_context.strip()}\n"
-            "Prioriza este contexto sin inventar datos no presentes en la transcripcion."
+    has_custom_instructions = bool(summary_context and summary_context.strip())
+
+    if has_custom_instructions:
+        # Cuando el usuario da instrucciones propias, esas instrucciones SON la estructura del
+        # resumen (secciones, tablas, orden, agrupaciones) -- no se le superponen a una plantilla
+        # fija generica. Antes esta funcion siempre forzaba 6 secciones fijas y solo anexaba el
+        # contexto del usuario como una nota de "prioridad", lo que producia resumenes genericos
+        # que ignoraban instrucciones especificas (ej. tablas por persona, secciones custom).
+        user_prompt = (
+            "El usuario dejo instrucciones especificas sobre como debe estructurarse este resumen "
+            "(que secciones incluir, en que orden, si debe llevar tablas, que agrupar por persona, "
+            "que temas priorizar, etc.). Sigue esas instrucciones al pie de la letra como la "
+            "estructura principal y unica del resumen -- no uses en su lugar una plantilla generica "
+            "de secciones fijas. Si las instrucciones piden una tabla, genera una tabla markdown real "
+            "con filas y columnas. Si piden agrupar por participante, agrupa por participante. Si "
+            "piden una seccion especifica (por ejemplo sobre infraestructura, riesgos o bloqueos), "
+            "extrae y desarrolla esa seccion con todo el detalle que la transcripcion permita.\n\n"
+            f"Instrucciones del usuario para este resumen:\n{summary_context.strip()}\n\n"
+            f"Transcripcion completa de la reunion:\n{transcript_text}"
+        )
+    else:
+        user_prompt = (
+            "Genera un resumen con estas secciones exactas en markdown:\n"
+            "## Resumen general\n"
+            "## Objetivos\n"
+            "## Temas tratados\n"
+            "## Problematicas\n"
+            "## Acuerdos\n"
+            "## Pendientes\n"
+            "Si una seccion no aparece en la conversacion, escribe 'No identificado en la conversacion'.\n\n"
+            f"Transcripcion:\n{transcript_text}"
         )
 
     body = json.dumps(

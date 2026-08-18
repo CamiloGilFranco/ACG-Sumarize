@@ -1,1 +1,9 @@
 node_modules
+release/
+vendor/
+data/*
+!data/.gitkeep
+output/*
+!output/.gitkeep
+.env
+*.log

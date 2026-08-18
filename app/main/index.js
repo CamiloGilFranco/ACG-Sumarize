@@ -6,11 +6,13 @@ const { createSessionsService } = require('./services/sessions.service');
 const { createProcessManagerService } = require('./services/process-manager.service');
 const { createVectorStoreService } = require('./services/vector-store.service');
 const { createRagService } = require('./services/rag.service');
+const { createUpdateService } = require('./services/update.service');
 const { createKeyStorage } = require('./security/key-storage');
 const { registerSettingsIpc } = require('./ipc/settings.ipc');
 const { registerSessionsIpc } = require('./ipc/sessions.ipc');
 const { registerChatIpc } = require('./ipc/chat.ipc');
-const { getProjectRoot } = require('./utils/paths');
+const { registerUpdateIpc } = require('./ipc/update.ipc');
+const { getProjectRoot, getPythonExecutablePath } = require('./utils/paths');
 
 const isDev = !app.isPackaged;
 let databaseService;
@@ -36,6 +38,7 @@ function registerIpcHandlers(services) {
   registerSettingsIpc(ipcMain, services);
   registerSessionsIpc(ipcMain, services);
   registerChatIpc(ipcMain, services);
+  registerUpdateIpc(ipcMain, services);
 }
 
 function createMainWindow() {
@@ -59,7 +62,7 @@ function createMainWindow() {
     return;
   }
 
-  mainWindow.loadFile(path.join(__dirname, '..', 'renderer-dist', 'index.html'));
+  mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'dist', 'index.html'));
 }
 
 app.whenReady().then(async () => {
@@ -98,7 +101,10 @@ app.whenReady().then(async () => {
     keyStorage,
     emit: emitToRenderer,
   });
-  const processManager = createProcessManagerService({ projectRoot: getProjectRoot() });
+  const processManager = createProcessManagerService({
+    projectRoot: getProjectRoot(),
+    pythonExecutable: getPythonExecutablePath(),
+  });
   const vectorStoreService = await createVectorStoreService({ dataDirPath });
   const ragService = createRagService({
     db: databaseService.db,
@@ -116,8 +122,18 @@ app.whenReady().then(async () => {
     persist: databaseService.save,
     emit: emitToRenderer,
   });
+  const updateService = createUpdateService({
+    emit: emitToRenderer,
+    isSessionRecording: () => sessionsService.list().some((s) => s.status === 'recording'),
+  });
 
-  registerIpcHandlers({ settings: settingsService, sessions: sessionsService, rag: ragService, emitToRenderer });
+  registerIpcHandlers({
+    settings: settingsService,
+    sessions: sessionsService,
+    rag: ragService,
+    update: updateService,
+    emitToRenderer,
+  });
   createMainWindow();
 
   app.on('activate', () => {
@@ -125,6 +141,12 @@ app.whenReady().then(async () => {
       createMainWindow();
     }
   });
+
+  if (app.isPackaged) {
+    updateService.checkForUpdates().catch((error) => {
+      console.error('Update check failed:', error);
+    });
+  }
 }).catch((error) => {
   console.error('Failed to initialize app:', error);
   app.quit();

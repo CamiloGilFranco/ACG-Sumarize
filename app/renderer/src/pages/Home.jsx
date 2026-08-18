@@ -647,6 +647,7 @@ function HomePage() {
                 <button className="btn btn-primary" type="submit">Guardar cambios</button>
               </div>
             </form>
+            {settings.version && <p className="app-version">Adcagi Resume v{settings.version}</p>}
           </section>
         </div>
       )}

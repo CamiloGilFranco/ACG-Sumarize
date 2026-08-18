@@ -32,4 +32,10 @@ export const apiClient = {
   onChatSources: (handler) => window.api.events.onChatSources(handler),
   onChatDone: (handler) => window.api.events.onChatDone(handler),
   onChatError: (handler) => window.api.events.onChatError(handler),
+  downloadUpdate: () => window.api.update.download(),
+  installUpdate: () => window.api.update.install(),
+  onUpdateAvailable: (handler) => window.api.events.onUpdateAvailable(handler),
+  onUpdateDownloadProgress: (handler) => window.api.events.onUpdateDownloadProgress(handler),
+  onUpdateDownloaded: (handler) => window.api.events.onUpdateDownloaded(handler),
+  onUpdateError: (handler) => window.api.events.onUpdateError(handler),
 };

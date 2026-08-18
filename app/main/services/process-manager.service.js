@@ -106,6 +106,7 @@ function runStreamingCommand(command, args, options = {}) {
 
 function createProcessManagerService(options = {}) {
   const projectRoot = options.projectRoot;
+  const pythonExecutable = options.pythonExecutable || 'python';
   const pythonMainPath = path.join(projectRoot, 'python', 'main.py');
 
   return {
@@ -150,7 +151,7 @@ function createProcessManagerService(options = {}) {
         payload.ffmpegPath || ffmpegStatic || '',
       ];
 
-      const result = await runCommand('python', args, { cwd: projectRoot });
+      const result = await runCommand(pythonExecutable, args, { cwd: projectRoot });
       const output = result.stdout.trim();
       if (!output) {
         throw new Error('Python worker returned empty output');
@@ -180,7 +181,7 @@ function createProcessManagerService(options = {}) {
         payload.embeddingsModel || '',
       ];
 
-      const result = await runCommand('python', args, {
+      const result = await runCommand(pythonExecutable, args, {
         cwd: projectRoot,
         stdin: JSON.stringify({ texts: payload.texts || [] }),
       });
@@ -214,7 +215,7 @@ function createProcessManagerService(options = {}) {
         payload.model || '',
       ];
 
-      return runStreamingCommand('python', args, {
+      return runStreamingCommand(pythonExecutable, args, {
         cwd: projectRoot,
         stdin: JSON.stringify({
           question: payload.question || '',

@@ -18,6 +18,7 @@ const PATHS = {
   file: 'M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z M13.5 3.5V8H18',
   chat: 'M4 5.5h16v10.5H9l-3.5 3.5V16H4Z M8 9.5h8M8 12.5h5',
   send: 'M4 12 20 4l-6 16-2.5-7L4 12Z',
+  download: 'M12 4v12M12 16l-5-5M12 16l5-5M5 20h14',
 };
 
 function Icon({ name, size = 18, strokeWidth = 1.75, className, ...rest }) {

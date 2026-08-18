@@ -33,6 +33,10 @@ const api = {
     ask: (payload) => ipcRenderer.invoke('chat:ask', payload),
     reindexSession: (payload) => ipcRenderer.invoke('chat:reindexSession', payload),
   },
+  update: {
+    download: () => ipcRenderer.invoke('update:download'),
+    install: () => ipcRenderer.invoke('update:install'),
+  },
   events: {
     onSessionRecordingTick: (handler) => {
       const listener = (_event, payload) => handler(payload);
@@ -78,6 +82,26 @@ const api = {
       const listener = (_event, payload) => handler(payload);
       ipcRenderer.on('chat:error', listener);
       return () => ipcRenderer.removeListener('chat:error', listener);
+    },
+    onUpdateAvailable: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('update:available', listener);
+      return () => ipcRenderer.removeListener('update:available', listener);
+    },
+    onUpdateDownloadProgress: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('update:downloadProgress', listener);
+      return () => ipcRenderer.removeListener('update:downloadProgress', listener);
+    },
+    onUpdateDownloaded: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('update:downloaded', listener);
+      return () => ipcRenderer.removeListener('update:downloaded', listener);
+    },
+    onUpdateError: (handler) => {
+      const listener = (_event, payload) => handler(payload);
+      ipcRenderer.on('update:error', listener);
+      return () => ipcRenderer.removeListener('update:error', listener);
     },
   },
 };

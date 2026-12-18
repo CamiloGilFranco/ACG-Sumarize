@@ -48,27 +48,31 @@ function download(url, destPath) {
 async function main() {
   fs.mkdirSync(vendorDir, { recursive: true });
 
-  if (fs.existsSync(targetDir)) {
+  const pythonExe = path.join(targetDir, 'python.exe');
+  if (fs.existsSync(pythonExe)) {
     console.log(`Ya existe ${targetDir} - borralo primero si queres forzar una descarga de nuevo.`);
     return;
   }
+  // Una extraccion anterior a medias no cuenta como instalada.
+  fs.rmSync(targetDir, { recursive: true, force: true });
 
   console.log(`Descargando Python ${PYTHON_EMBED_VERSION} embebido desde:\n  ${DOWNLOAD_URL}`);
   await download(DOWNLOAD_URL, zipPath);
   console.log('Descarga completa. Extrayendo...');
 
   fs.mkdirSync(targetDir, { recursive: true });
-  execFileSync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-Command',
-      `Expand-Archive -Path "${zipPath}" -DestinationPath "${targetDir}" -Force`,
-    ],
-    { stdio: 'inherit' }
-  );
+  // Se usa el tar.exe de Windows (bsdtar, incluido desde Windows 10), que sabe abrir .zip.
+  // Expand-Archive fallaba en GitHub Actions: powershell.exe hereda el PSModulePath de
+  // PowerShell 7 y carga una version del modulo Archive que no funciona ahi, y aun asi
+  // terminaba con codigo 0, dejando la carpeta vacia sin avisar.
+  const systemTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  execFileSync(systemTar, ['-xf', zipPath, '-C', targetDir], { stdio: 'inherit' });
 
   fs.unlinkSync(zipPath);
+  if (!fs.existsSync(pythonExe)) {
+    fs.rmSync(targetDir, { recursive: true, force: true });
+    throw new Error(`La extraccion termino pero no aparece ${pythonExe}.`);
+  }
   console.log(`Listo. Runtime de Python embebido en: ${targetDir}`);
 }
 

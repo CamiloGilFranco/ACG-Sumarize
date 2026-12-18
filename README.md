@@ -37,28 +37,15 @@ npm run build:renderer; $env:ADCAGI_USE_DIST = "1"; npm start
 
 Si algo falla en una instalación, el registro está en `%APPDATA%\adcagi-resume\logs\main.log`.
 
-## Cómo publicar una versión
+## Compilar el instalador localmente
 
-1. Subí el número de `"version"` en el `package.json` de la raíz (ej. `1.0.0` → `1.0.1`).
-2. Solo la primera vez (o si cambiás la versión de Python fijada en `scripts/fetch-python-runtime.js`):
-   ```bash
-   npm run fetch-python-runtime
-   ```
-   Descarga el runtime portátil de Python que se empaqueta dentro del instalador, en `vendor/python-runtime/` (no se sube a git).
-3. Solo la primera vez: creá un [token de acceso personal de GitHub](https://github.com/settings/tokens) con permiso `repo`, y configuralo como variable de entorno antes de publicar:
-   ```powershell
-   $env:GH_TOKEN = "tu_token_aqui"
-   ```
-4. Publicá:
-   ```bash
-   npm run release
-   ```
-   Esto construye el renderer, empaqueta el instalador con `electron-builder`, y lo sube directo como un nuevo GitHub Release (con las versiones/tags que `electron-updater` necesita para detectar la actualización desde instalaciones anteriores).
+Para probar el instalador sin publicar nada:
 
-Para probar el empaquetado sin publicar nada (por ejemplo, para verificar el instalador antes de subirlo):
 ```bash
+npm run fetch-python-runtime   # solo la primera vez: Python portátil en vendor/python-runtime/ (no se sube a git)
 npm run package
 ```
+
 El instalador queda en `release/`.
 
 ## Publicar una versión nueva

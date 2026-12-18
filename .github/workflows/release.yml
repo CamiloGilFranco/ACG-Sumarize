@@ -22,7 +22,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Verificar que el tag coincide con package.json
         shell: bash
@@ -35,7 +35,7 @@ jobs:
           fi
 
       - name: Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -56,7 +56,36 @@ jobs:
       - name: Python embebido para el instalador
         run: npm run fetch-python-runtime
 
-      - name: Compilar y publicar borrador de release
-        run: npm run release
+      # electron-builder solo compila: su publicacion en GitHub terminaba sin subir el .exe ni
+      # latest.yml y sin reportar error. La subida la hace gh, que falla si algo no sube.
+      - name: Compilar instalador
+        run: npm run package
+
+      - name: Verificar el instalador
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          for f in "release/Mayrilo-Recall-Setup-$VERSION.exe" \
+                   "release/Mayrilo-Recall-Setup-$VERSION.exe.blockmap" \
+                   "release/latest.yml" \
+                   "release/win-unpacked/resources/python-runtime/python.exe" \
+                   "release/win-unpacked/resources/LICENSE.txt"; do
+            if [ ! -s "$f" ]; then echo "Falta $f"; exit 1; fi
+            echo "OK $f"
+          done
+          grep -q "Mayrilo-Recall-Setup-$VERSION.exe" release/latest.yml
+          release/win-unpacked/resources/python-runtime/python.exe -c "import json, urllib.request, ssl; print('Python embebido OK')"
+
+      - name: Subir borrador de release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          FILES=("release/Mayrilo-Recall-Setup-$VERSION.exe" "release/Mayrilo-Recall-Setup-$VERSION.exe.blockmap" "release/latest.yml")
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${FILES[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${FILES[@]}" --draft --verify-tag --title "Mayrilo Recall $VERSION"
+          fi
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name'

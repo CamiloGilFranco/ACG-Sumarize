@@ -18,13 +18,13 @@ const api = {
     resumeRecording: (sessionId) => ipcRenderer.invoke('sessions:resumeRecording', { sessionId }),
     stopRecording: (sessionId) => ipcRenderer.invoke('sessions:stopRecording', { sessionId }),
     getById: (sessionId) => ipcRenderer.invoke('sessions:getById', { sessionId }),
-    saveAudio: (payload) => ipcRenderer.invoke('sessions:saveAudio', payload),
+    appendAudioChunk: (payload) => ipcRenderer.invoke('sessions:appendAudioChunk', payload),
+    finalizeAudio: (payload) => ipcRenderer.invoke('sessions:finalizeAudio', payload),
     retryProcessing: (sessionId) => ipcRenderer.invoke('sessions:retryProcessing', { sessionId }),
     delete: (sessionId) => ipcRenderer.invoke('sessions:delete', { sessionId }),
     cancel: (sessionId) => ipcRenderer.invoke('sessions:cancel', { sessionId }),
-    openPath: (targetPath) => ipcRenderer.invoke('sessions:openPath', { targetPath }),
-    readTextFile: (targetPath) => ipcRenderer.invoke('sessions:readTextFile', { targetPath }),
-    readAudioDataUrl: (targetPath) => ipcRenderer.invoke('sessions:readAudioDataUrl', { targetPath }),
+    openFolder: (sessionId) => ipcRenderer.invoke('sessions:openFolder', { sessionId }),
+    readText: (sessionId, kind) => ipcRenderer.invoke('sessions:readText', { sessionId, kind }),
   },
   resources: {
     pickFile: () => ipcRenderer.invoke('resources:pickFile'),
@@ -32,6 +32,8 @@ const api = {
   chat: {
     ask: (payload) => ipcRenderer.invoke('chat:ask', payload),
     reindexSession: (payload) => ipcRenderer.invoke('chat:reindexSession', payload),
+    cancel: (payload) => ipcRenderer.invoke('chat:cancel', payload),
+    indexAll: () => ipcRenderer.invoke('chat:indexAll'),
   },
   update: {
     download: () => ipcRenderer.invoke('update:download'),

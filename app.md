@@ -1,6 +1,6 @@
-# Adcagi Resume - Definicion de la aplicacion
+# Mayrilo Recall - Definicion de la aplicacion
 
-> Nota: este documento se redacto originalmente bajo el nombre de trabajo "CallWhisper"; la aplicacion se renombro a "Adcagi Resume" conservando el mismo alcance y funcionalidad.
+> Nota: este documento se redacto originalmente bajo el nombre de trabajo "CallWhisper"; la aplicacion se renombro a "Adcagi Resume" y luego a "Mayrilo Recall" conservando el mismo alcance y funcionalidad.
 
 ## 1) Objetivo general
 

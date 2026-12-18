@@ -3,6 +3,28 @@ const path = require('path');
 const crypto = require('crypto');
 
 const VALID_AUDIO_MODES = new Set(['mic', 'system', 'both']);
+const RECORDING_STATUSES = new Set(['created', 'recording', 'paused']);
+const RECORDING_AUDIO_FILES = ['audio.webm', 'audio.ogg'];
+
+function recordingAudioPath(sessionDir, mimeType) {
+  const extension = String(mimeType || '').includes('ogg') ? 'ogg' : 'webm';
+  return path.join(sessionDir, `audio.${extension}`);
+}
+
+function findRecordedAudio(sessionDir) {
+  if (!sessionDir) return null;
+  for (const fileName of RECORDING_AUDIO_FILES) {
+    const candidate = path.join(sessionDir, fileName);
+    try {
+      if (fs.statSync(candidate).size > 0) {
+        return candidate;
+      }
+    } catch (_error) {
+      // no existe: probar el siguiente formato
+    }
+  }
+  return null;
+}
 
 function nowIso() {
   return new Date().toISOString();
@@ -135,22 +157,33 @@ function createSessionsService(options) {
         emit('session:recordingTick', { sessionId, elapsedSeconds: elapsed, status: current.status });
       }
     }, 1000);
+    // El contador no debe mantener vivo el proceso por si solo (p. ej. en los tests).
+    tickInterval.unref?.();
 
     const state = activeRecordings.get(sessionId) || {};
     activeRecordings.set(sessionId, { ...state, tickInterval });
   };
+
+  // Cada ejecucion del procesamiento recibe un numero; si mientras tanto la sesion se borra o se
+  // vuelve a lanzar, el resultado de la ejecucion vieja se descarta en vez de pisar el estado.
+  const processingRuns = new Map();
+  const isStaleRun = (sessionId, runId) => processingRuns.get(sessionId) !== runId || !api.getById(sessionId);
 
   const runProcessingForSession = async (sessionId) => {
     const current = (api.getById && api.getById(sessionId)) || null;
     if (!current || current.status !== 'processing') {
       return;
     }
+    const runId = (processingRuns.get(sessionId) || 0) + 1;
+    processingRuns.set(sessionId, runId);
 
     try {
       let output;
       if (processManager) {
         const settings = settingsService.getForProcessing();
         output = await processManager.runPostProcessing({
+          sessionId,
+          durationSeconds: current.durationSeconds,
           sessionDir: current.sessionDir,
           sessionName: current.name,
           audioPath: current.audioPath,
@@ -176,6 +209,10 @@ function createSessionsService(options) {
         fs.writeFileSync(summaryPath, '# Resumen\n\nPlaceholder');
         fs.writeFileSync(metadataPath, JSON.stringify({ sessionId }, null, 2));
         output = { transcriptPath, summaryPath, metadataPath };
+      }
+
+      if (isStaleRun(sessionId, runId)) {
+        return;
       }
 
       const updateAt = nowIso();
@@ -222,6 +259,10 @@ function createSessionsService(options) {
         }
       }
     } catch (error) {
+      if (isStaleRun(sessionId, runId)) {
+        return;
+      }
+      console.error(`Processing failed for session ${sessionId}:`, error);
       const updateAt = nowIso();
       db.run(
         'UPDATE sessions SET status = ?, error_message = ?, updated_at = ? WHERE id = ?',
@@ -578,6 +619,11 @@ function createSessionsService(options) {
         throw new Error('No se puede eliminar una sesion activa. Usa cancelar sesion.');
       }
 
+      processingRuns.delete(sessionId);
+      if (processManager?.cancelSession) {
+        processManager.cancelSession(sessionId, 'La sesion fue eliminada.');
+      }
+
       const active = activeRecordings.get(sessionId);
       if (active?.tickInterval) {
         clearInterval(active.tickInterval);
@@ -613,6 +659,10 @@ function createSessionsService(options) {
 
       stopTickInterval(sessionId);
       activeRecordings.delete(sessionId);
+      processingRuns.delete(sessionId);
+      if (processManager?.cancelSession) {
+        processManager.cancelSession(sessionId, 'La sesion fue cancelada.');
+      }
 
       if (session.sessionDir && fs.existsSync(session.sessionDir)) {
         fs.rmSync(session.sessionDir, { recursive: true, force: true });
@@ -630,23 +680,40 @@ function createSessionsService(options) {
       return { ok: true };
     },
 
-    saveAudio(sessionId, payload) {
+    // La grabacion se escribe en disco a medida que llega (fragmentos de ~1 s del MediaRecorder),
+    // en vez de mantenerla entera en memoria hasta el final: si la app se cierra o se cuelga a mitad
+    // de una reunion, el audio grabado hasta ese momento queda en disco y se puede reprocesar.
+    appendAudioChunk(sessionId, payload) {
+      const session = this.getById(sessionId);
+      if (!session) {
+        throw new Error('Sesion no encontrada');
+      }
+      if (!RECORDING_STATUSES.has(session.status)) {
+        throw new Error('La sesion no esta grabando');
+      }
+
+      const data = payload?.data;
+      if (!data || !data.byteLength) {
+        return { ok: true };
+      }
+
+      const audioPath = recordingAudioPath(session.sessionDir, payload?.mimeType);
+      fs.appendFileSync(audioPath, Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+      return { ok: true };
+    },
+
+    finalizeAudio(sessionId, payload) {
       const session = this.getById(sessionId);
       if (!session) {
         throw new Error('Sesion no encontrada');
       }
 
-      const base64 = payload?.base64;
-      const mimeType = payload?.mimeType || 'audio/webm';
-
-      if (!base64 || typeof base64 !== 'string') {
-        throw new Error('Audio invalido');
+      const expectedPath = recordingAudioPath(session.sessionDir, payload?.mimeType);
+      const hasExpected = fs.existsSync(expectedPath) && fs.statSync(expectedPath).size > 0;
+      const audioPath = hasExpected ? expectedPath : findRecordedAudio(session.sessionDir);
+      if (!audioPath) {
+        throw new Error('No se capturo audio');
       }
-
-      const extension = mimeType.includes('ogg') ? 'ogg' : 'webm';
-      const audioPath = path.join(session.sessionDir, `audio.${extension}`);
-      const buffer = Buffer.from(base64, 'base64');
-      fs.writeFileSync(audioPath, buffer);
 
       const now = nowIso();
       db.run('UPDATE sessions SET audio_path = ?, updated_at = ? WHERE id = ?', [audioPath, now, sessionId]);
@@ -656,6 +723,69 @@ function createSessionsService(options) {
       }
 
       return this.getById(sessionId);
+    },
+
+    // Al arrancar no puede haber nada grabando ni procesando: cualquier sesion en esos estados quedo
+    // asi porque la app se cerro o se cayo. Se pasan a 'error' (con el audio ya grabado, si lo hay)
+    // para que el usuario pueda reintentar el procesamiento en vez de verlas colgadas para siempre.
+    recoverInterruptedSessions() {
+      const result = db.exec(
+        "SELECT * FROM sessions WHERE status IN ('created', 'recording', 'paused', 'processing') OR embeddings_status = 'indexing'"
+      );
+      const rows = rowsFromExec(result);
+      if (!rows.length) {
+        return 0;
+      }
+
+      const now = nowIso();
+      rows.forEach((row) => {
+        if (row.embeddings_status === 'indexing') {
+          db.run('UPDATE sessions SET embeddings_status = ?, embeddings_error = ? WHERE id = ?', [
+            'error',
+            'La indexacion se interrumpio al cerrar la app. Vuelve a indexar la sesion.',
+            row.id,
+          ]);
+        }
+
+        if (row.status === 'processing') {
+          db.run('UPDATE sessions SET status = ?, error_message = ?, updated_at = ? WHERE id = ?', [
+            'error',
+            'El procesamiento se interrumpio porque la app se cerro. Reintenta el procesamiento.',
+            now,
+            row.id,
+          ]);
+          return;
+        }
+
+        if (!RECORDING_STATUSES.has(row.status)) {
+          return;
+        }
+
+        const audioPath = findRecordedAudio(row.session_dir);
+        const message = audioPath
+          ? 'La grabacion se interrumpio porque la app se cerro. Se conservo el audio grabado hasta ese momento; reintenta el procesamiento para obtener la transcripcion y el resumen.'
+          : 'La grabacion se interrumpio porque la app se cerro y no se alcanzo a guardar audio.';
+        db.run(
+          'UPDATE sessions SET status = ?, audio_path = ?, ended_at = COALESCE(ended_at, ?), error_message = ?, updated_at = ? WHERE id = ?',
+          ['error', audioPath, row.updated_at || now, message, now, row.id]
+        );
+      });
+
+      if (typeof persist === 'function') {
+        persist();
+      }
+      return rows.length;
+    },
+
+    hasActiveWork() {
+      const result = db.exec(
+        "SELECT status FROM sessions WHERE status IN ('recording', 'paused', 'processing')"
+      );
+      const statuses = rowsFromExec(result).map((row) => row.status);
+      return {
+        recording: statuses.some((status) => status === 'recording' || status === 'paused'),
+        processing: statuses.includes('processing'),
+      };
     },
   };
 

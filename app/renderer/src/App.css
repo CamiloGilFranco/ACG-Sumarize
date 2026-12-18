@@ -34,17 +34,12 @@
 }
 
 .brand-mark {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-md);
-  background: linear-gradient(155deg, var(--accent), var(--accent-strong));
-  color: var(--accent-contrast);
-  box-shadow: var(--shadow-sm);
-  font-weight: 700;
-  font-size: 1.05rem;
-  letter-spacing: -0.02em;
+  display: block;
+  width: auto;
+  height: 34px;
+  flex-shrink: 0;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .brand-text h1 {
@@ -1218,9 +1213,68 @@
   font-size: 0.7rem;
   font-weight: 650;
   padding: 2px 8px;
+  border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: var(--info-soft);
   color: var(--info);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.chat-source-chip:hover,
+.chat-source-chip.active {
+  border-color: var(--info);
+}
+
+.chat-source-fragments {
+  margin-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.chat-source-fragment {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--info);
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+}
+
+.chat-source-fragment-label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--info);
+  margin-bottom: 2px;
+}
+
+.chat-message-note {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.chat-index-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-sunken);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  flex: none;
 }
 
 .chat-empty-state {

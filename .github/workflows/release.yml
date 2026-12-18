@@ -1,0 +1,62 @@
+# Publica una version nueva de Mayrilo Recall.
+#
+# Como lanzar una version:
+#   1. npm version patch      (o minor / major: sube "version" en package.json y crea el tag vX.Y.Z)
+#   2. git push --follow-tags
+#
+# Este workflow compila el instalador en Windows y lo sube a un borrador (draft) de GitHub Release
+# junto con latest.yml y el .blockmap. Revisa el borrador, escribe las notas y pulsa "Publish
+# release": desde ese momento las apps instaladas ven la version nueva al abrirse.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verificar que el tag coincide con package.json
+        shell: bash
+        run: |
+          PKG_VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$PKG_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "El tag $GITHUB_REF_NAME no coincide con la version de package.json ($PKG_VERSION)."
+            echo "Usa 'npm version patch|minor|major' para crear el tag."
+            exit 1
+          fi
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/renderer/package-lock.json
+
+      - name: Dependencias
+        run: |
+          npm ci
+          npm ci --prefix app/renderer
+
+      - name: Tests y lint
+        run: |
+          npm test
+          npm run lint
+
+      - name: Python embebido para el instalador
+        run: npm run fetch-python-runtime
+
+      - name: Compilar y publicar borrador de release
+        run: npm run release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

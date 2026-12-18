@@ -24,43 +24,19 @@ function SessionDetailPage() {
     if (!item) {
       return;
     }
-    const safeReadText = async (targetPath) => {
-      if (!targetPath) return '';
-      try {
-        return await apiClient.readTextFile(targetPath);
-      } catch (readError) {
-        const message = String(readError?.message || readError);
-        if (message.includes('No handler registered for')) {
-          throw new Error('Falta registrar canales IPC nuevos. Reinicia completamente npm run dev.');
-        }
-        throw readError;
-      }
-    };
-
-    const safeReadAudio = async (targetPath) => {
-      if (!targetPath) return '';
-      try {
-        return await apiClient.readAudioDataUrl(targetPath);
-      } catch (readError) {
-        const message = String(readError?.message || readError);
-        if (message.includes('No handler registered for')) {
-          throw new Error('Falta registrar canales IPC nuevos. Reinicia completamente npm run dev.');
-        }
-        throw readError;
-      }
-    };
-
-    const [t, s, a] = await Promise.all([
-      safeReadText(item.transcriptPath),
-      safeReadText(item.summaryPath),
-      safeReadAudio(item.audioPath),
+    const [t, s] = await Promise.all([
+      apiClient.readSessionText(item.id, 'transcript'),
+      apiClient.readSessionText(item.id, 'summary'),
     ]);
     setTranscript(t || '');
     setSummary(s || '');
-    setAudioSrc(a || '');
+    setAudioSrc(apiClient.sessionAudioUrl(item));
   };
 
   useEffect(() => {
+    // Carga inicial de datos: refresh es asincrona y solo actualiza el estado cuando llega la
+    // respuesta, que es justo el uso que la regla permite; la regla no puede verlo a traves de la funcion.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     refresh().catch((e) => setError(e.message));
 
     const offEmbeddingsStatus = apiClient.onSessionEmbeddingsStatusChanged((payload) => {
@@ -75,6 +51,8 @@ function SessionDetailPage() {
       offEmbeddingsStatus();
       offEmbeddingsModelChanged();
     };
+    // Solo debe re-suscribirse al cambiar de sesion; refresh se recrea en cada render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
   const remove = async () => {
@@ -117,7 +95,7 @@ function SessionDetailPage() {
             <Icon name="arrowLeft" size={16} />
           </button>
           <div className="brand-text">
-            <span className="eyebrow">Adcagi Resume</span>
+            <span className="eyebrow">Mayrilo Recall</span>
             <h1 style={{ fontSize: '1.1rem' }}>Detalle de sesión</h1>
           </div>
         </div>
@@ -189,7 +167,7 @@ function SessionDetailPage() {
         )}
 
         <div className="button-row top-gap">
-          <button type="button" className="btn" onClick={() => apiClient.openPath(session.sessionDir)}>
+          <button type="button" className="btn" onClick={() => apiClient.openSessionFolder(session.id)}>
             <Icon name="folder" size={15} />
             Abrir carpeta
           </button>

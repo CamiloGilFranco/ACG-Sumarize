@@ -1,7 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const PROVIDERS = new Set(['openai', 'anthropic', 'ollama', 'custom']);
+// python/main.py (run_postprocess) solo implementa OpenAI para transcripcion y resumen.
+const PIPELINE_PROVIDERS = new Set(['openai']);
 const EMBEDDINGS_PROVIDERS = new Set(['openai', 'ollama', 'custom']);
 const CHAT_PROVIDERS = new Set(['openai', 'anthropic', 'ollama', 'custom']);
 
@@ -26,8 +27,8 @@ function validateSettingsPayload(payload) {
     throw new Error('language is required');
   }
 
-  if (!PROVIDERS.has(payload.transcriptionProvider)) {
-    throw new Error('transcriptionProvider invalido');
+  if (!PIPELINE_PROVIDERS.has(payload.transcriptionProvider)) {
+    throw new Error('Proveedor de transcripcion no soportado. Por ahora solo OpenAI.');
   }
   if (!payload.transcriptionModel || typeof payload.transcriptionModel !== 'string') {
     throw new Error('transcriptionModel is required');
@@ -36,8 +37,8 @@ function validateSettingsPayload(payload) {
     throw new Error('transcriptionBaseUrl es requerida para proveedor custom de transcripcion');
   }
 
-  if (!PROVIDERS.has(payload.summaryProvider)) {
-    throw new Error('summaryProvider invalido');
+  if (!PIPELINE_PROVIDERS.has(payload.summaryProvider)) {
+    throw new Error('Proveedor de resumen no soportado. Por ahora solo OpenAI.');
   }
   if (!payload.summaryModel || typeof payload.summaryModel !== 'string') {
     throw new Error('summaryModel is required');
@@ -348,4 +349,5 @@ function createSettingsService(options) {
 
 module.exports = {
   createSettingsService,
+  validateSettingsPayload,
 };

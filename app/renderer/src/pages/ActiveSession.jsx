@@ -53,6 +53,9 @@ function ActiveSessionPage() {
   };
 
   useEffect(() => {
+    // Carga inicial de datos: refresh es asincrona y solo actualiza el estado cuando llega la
+    // respuesta, que es justo el uso que la regla permite; la regla no puede verlo a traves de la funcion.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     refresh().catch((e) => setError(e.message));
 
     const levelInterval = window.setInterval(() => {
@@ -83,14 +86,16 @@ function ActiveSessionPage() {
       offTick();
       offDone();
     };
+    // Solo debe re-suscribirse al cambiar de sesion; refresh se recrea en cada render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
   const stopSession = async () => {
     try {
+      // El audio ya se fue escribiendo en disco durante la grabacion; aqui solo se espera a que
+      // llegue el ultimo fragmento y se registra el archivo en la sesion.
       const audioPayload = await stopCaptureAndGetPayload();
-      if (audioPayload) {
-        await apiClient.saveSessionAudio({ sessionId, ...audioPayload });
-      }
+      await apiClient.finalizeSessionAudio({ sessionId, mimeType: audioPayload?.mimeType });
       await apiClient.stopRecording(sessionId);
       await refresh();
     } catch (e) {
@@ -166,7 +171,7 @@ function ActiveSessionPage() {
             <Icon name="arrowLeft" size={16} />
           </button>
           <div className="brand-text">
-            <span className="eyebrow">Adcagi Resume</span>
+            <span className="eyebrow">Mayrilo Recall</span>
             <h1 style={{ fontSize: '1.1rem' }}>Sesión activa</h1>
           </div>
         </div>

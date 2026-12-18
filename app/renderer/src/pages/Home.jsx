@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
-import { cancelCapture, startCapture } from '../services/recordingService';
+import { attachCaptureSession, cancelCapture, startCapture } from '../services/recordingService';
 import Icon from '../components/Icon';
-import Logo from '../components/Logo';
+import logoMark from '../assets/logo-mark.png';
 import StatusBadge from '../components/StatusBadge';
 import EmbeddingsBadge from '../components/EmbeddingsBadge';
 import InlineBanner from '../components/InlineBanner';
@@ -31,6 +31,11 @@ const MAIN_PROVIDER_OPTIONS = [
   { value: 'ollama', label: 'Ollama' },
   { value: 'custom', label: 'Custom' },
 ];
+
+// El pipeline de procesamiento (python/main.py) solo implementa OpenAI para transcripcion y
+// resumen. Ofrecer otros proveedores aqui haria fallar cada sesion al terminar de grabar.
+const PIPELINE_PROVIDER_OPTIONS = [{ value: 'openai', label: 'OpenAI' }];
+const PIPELINE_PROVIDERS = new Set(PIPELINE_PROVIDER_OPTIONS.map((option) => option.value));
 
 const EMBEDDINGS_PROVIDER_OPTIONS = [
   { value: 'openai', label: 'OpenAI' },
@@ -80,12 +85,16 @@ function getConfigWarnings(settings) {
 
   if (!settings.transcriptionProvider || !settings.transcriptionModel) {
     warnings.push('Falta configurar el modelo de transcripción.');
+  } else if (!PIPELINE_PROVIDERS.has(settings.transcriptionProvider)) {
+    warnings.push('El proveedor de transcripción configurado no está soportado. Cambia a OpenAI en Configuración.');
   } else if (needsApiKey(settings.transcriptionProvider) && !settings.hasTranscriptionApiKey) {
     warnings.push('Falta la API key de transcripción.');
   }
 
   if (!settings.summaryProvider || !settings.summaryModel) {
     warnings.push('Falta configurar el modelo de resumen.');
+  } else if (!PIPELINE_PROVIDERS.has(settings.summaryProvider)) {
+    warnings.push('El proveedor de resumen configurado no está soportado. Cambia a OpenAI en Configuración.');
   } else if (needsApiKey(settings.summaryProvider) && !settings.hasSummaryApiKey) {
     warnings.push('Falta la API key de resumen.');
   }
@@ -101,6 +110,20 @@ function getConfigWarnings(settings) {
   }
 
   return warnings;
+}
+
+// Carga los campos de transcripcion/resumen en el formulario. Si la configuracion guardada usa un
+// proveedor que el pipeline no soporta (de versiones anteriores), se reemplaza por OpenAI para que
+// al guardar quede una configuracion valida.
+function pipelineFields(existing, prefix, defaultModel) {
+  const provider = existing[`${prefix}Provider`];
+  const supported = PIPELINE_PROVIDERS.has(provider);
+  return {
+    [`${prefix}Provider`]: supported ? provider : 'openai',
+    [`${prefix}ApiKey`]: '',
+    [`${prefix}BaseUrl`]: supported ? existing[`${prefix}BaseUrl`] || '' : '',
+    [`${prefix}Model`]: supported ? existing[`${prefix}Model`] : defaultModel,
+  };
 }
 
 function ProviderModelBlock({
@@ -205,7 +228,7 @@ function SettingsFields({ form, settings, onChange, apiKeyOptional, onPickOutput
         apiKeyKey="transcriptionApiKey"
         baseUrlKey="transcriptionBaseUrl"
         modelKey="transcriptionModel"
-        providerOptions={MAIN_PROVIDER_OPTIONS}
+        providerOptions={PIPELINE_PROVIDER_OPTIONS}
         modelPlaceholder="whisper-1"
         apiKeyOptional={apiKeyOptional}
         hasSavedApiKey={hasSavedKeyFor(settings, form, 'transcriptionProvider', 'hasTranscriptionApiKey')}
@@ -220,7 +243,7 @@ function SettingsFields({ form, settings, onChange, apiKeyOptional, onPickOutput
         apiKeyKey="summaryApiKey"
         baseUrlKey="summaryBaseUrl"
         modelKey="summaryModel"
-        providerOptions={MAIN_PROVIDER_OPTIONS}
+        providerOptions={PIPELINE_PROVIDER_OPTIONS}
         modelPlaceholder="gpt-4o-mini"
         apiKeyOptional={apiKeyOptional}
         hasSavedApiKey={hasSavedKeyFor(settings, form, 'summaryProvider', 'hasSummaryApiKey')}
@@ -309,14 +332,8 @@ function HomePage() {
         ...prev,
         outputDir: existing.outputDir,
         language: existing.language,
-        transcriptionProvider: existing.transcriptionProvider || 'openai',
-        transcriptionApiKey: '',
-        transcriptionBaseUrl: existing.transcriptionBaseUrl || '',
-        transcriptionModel: existing.transcriptionModel,
-        summaryProvider: existing.summaryProvider || 'openai',
-        summaryApiKey: '',
-        summaryBaseUrl: existing.summaryBaseUrl || '',
-        summaryModel: existing.summaryModel,
+        ...pipelineFields(existing, 'transcription', 'whisper-1'),
+        ...pipelineFields(existing, 'summary', 'gpt-4o-mini'),
         embeddingsProvider: existing.embeddingsProvider || 'openai',
         embeddingsApiKey: '',
         embeddingsBaseUrl: existing.embeddingsBaseUrl || '',
@@ -330,6 +347,9 @@ function HomePage() {
   };
 
   useEffect(() => {
+    // Carga inicial de datos: refresh es asincrona y solo actualiza el estado cuando llega la
+    // respuesta, que es justo el uso que la regla permite; la regla no puede verlo a traves de la funcion.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     Promise.all([load(), loadDevices()])
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
@@ -337,9 +357,20 @@ function HomePage() {
     const offEmbeddingsModelChanged = apiClient.onSettingsEmbeddingsModelChanged(() => {
       load().catch(() => {});
     });
+    // Mantener al dia las insignias "Indexada" y el aviso del chat mientras se indexa.
+    const offEmbeddingsStatus = apiClient.onSessionEmbeddingsStatusChanged((payload) => {
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === payload?.sessionId
+            ? { ...session, embeddingsStatus: payload.status, embeddingsError: payload.error }
+            : session
+        )
+      );
+    });
 
     return () => {
       offEmbeddingsModelChanged();
+      offEmbeddingsStatus();
     };
   }, []);
 
@@ -399,6 +430,7 @@ function HomePage() {
         micDeviceId: sessionForm.micDeviceId,
       });
       const created = await apiClient.createSession(sessionForm);
+      attachCaptureSession(created.id);
       await apiClient.startRecording(created.id);
       setSessionForm((prev) => ({ ...initialSession, micDeviceId: prev.micDeviceId, micDeviceLabel: prev.micDeviceLabel }));
       setShowNewSessionModal(false);
@@ -489,16 +521,25 @@ function HomePage() {
 
   const isModalOpen = showSettings || showNewSessionModal || showUploadModal;
   const hasAnyReadySession = sessions.some((session) => session.embeddingsStatus === 'ready');
+  // Sesiones completadas que el chat general todavia no puede ver (aproximado: la validacion exacta,
+  // que incluye el modelo de embeddings, la hace el proceso principal al indexar).
+  const pendingIndexCount = settings?.embeddingsModel
+    ? sessions.filter(
+        (session) =>
+          session.status === 'completed' && session.embeddingsStatus !== 'ready' && session.embeddingsStatus !== 'indexing'
+      ).length
+    : 0;
+  const indexingCount = sessions.filter((session) => session.embeddingsStatus === 'indexing').length;
   const configWarnings = getConfigWarnings(settings);
 
   return (
     <main className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-mark"><Logo /></div>
+          <img className="brand-mark" src={logoMark} alt="" />
           <div className="brand-text">
-            <h1>Adcagi Resume</h1>
-            <p className="brand-sub">Graba, transcribe y resume tus reuniones</p>
+            <h1>Mayrilo Recall</h1>
+            <p className="brand-sub">Graba, resume y conversa con tus reuniones</p>
           </div>
         </div>
         {settings && (
@@ -600,7 +641,7 @@ function HomePage() {
                         Ver detalle
                       </button>
                     )}
-                    <button type="button" className="btn btn-sm btn-icon" title="Abrir carpeta" aria-label="Abrir carpeta" onClick={() => apiClient.openPath(session.sessionDir)}>
+                    <button type="button" className="btn btn-sm btn-icon" title="Abrir carpeta" aria-label="Abrir carpeta" onClick={() => apiClient.openSessionFolder(session.id)}>
                       <Icon name="folder" size={15} />
                     </button>
                     {session.status === 'error' && (
@@ -647,7 +688,7 @@ function HomePage() {
                 <button className="btn btn-primary" type="submit">Guardar cambios</button>
               </div>
             </form>
-            {settings.version && <p className="app-version">Adcagi Resume v{settings.version}</p>}
+            {settings.version && <p className="app-version">Mayrilo Recall v{settings.version}</p>}
           </section>
         </div>
       )}
@@ -795,6 +836,8 @@ function HomePage() {
           scope="global"
           sessionId={null}
           hasAnyReadySession={hasAnyReadySession}
+          pendingIndexCount={pendingIndexCount}
+          indexingCount={indexingCount}
           onOpenSettings={openSettingsModal}
         />
       )}

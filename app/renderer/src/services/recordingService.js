@@ -1,5 +1,14 @@
+import { apiClient } from './apiClient';
+
 let mediaRecorder = null;
-let mediaChunks = [];
+// Fragmentos que todavia no se han escrito en disco. La captura arranca antes de que exista la
+// sesion (para pedir permisos primero), asi que los primeros fragmentos esperan aqui hasta que se
+// llama a attachCaptureSession(); desde ahi cada fragmento se envia al proceso principal, que lo
+// anexa al archivo de audio de la sesion.
+let pendingChunks = [];
+let sinkSessionId = null;
+let flushPromise = Promise.resolve();
+let flushError = null;
 let sourceStreams = [];
 let meterAudioContext = null;
 let mixAudioContext = null;
@@ -130,11 +139,13 @@ function disconnectMicPath() {
   if (!micSourceNode || !micGainNode || !micConnected) return;
   try {
     micSourceNode.disconnect(micGainNode);
-  } catch (_error) {
+  } catch {
+    // ya estaba desconectado
   }
   try {
     micGainNode.disconnect(mixDestination || undefined);
-  } catch (_error) {
+  } catch {
+    // ya estaba desconectado
   }
   micConnected = false;
 }
@@ -150,13 +161,48 @@ function disconnectSystemPath() {
   if (!systemSourceNode || !systemGainNode || !systemConnected) return;
   try {
     systemSourceNode.disconnect(systemGainNode);
-  } catch (_error) {
+  } catch {
+    // ya estaba desconectado
   }
   try {
     systemGainNode.disconnect(mixDestination || undefined);
-  } catch (_error) {
+  } catch {
+    // ya estaba desconectado
   }
   systemConnected = false;
+}
+
+function resetSink() {
+  pendingChunks = [];
+  sinkSessionId = null;
+  flushPromise = Promise.resolve();
+  flushError = null;
+}
+
+// Envia los fragmentos pendientes en orden, uno a la vez (el archivo se arma por concatenacion, asi
+// que el orden importa). Si un envio falla, el fragmento se queda en la cola y se reintenta con el
+// siguiente fragmento o al detener la grabacion, sin perder audio.
+function scheduleFlush() {
+  flushPromise = flushPromise.then(async () => {
+    while (sinkSessionId && pendingChunks.length) {
+      const blob = pendingChunks[0];
+      try {
+        const data = new Uint8Array(await blob.arrayBuffer());
+        await apiClient.appendSessionAudioChunk({ sessionId: sinkSessionId, data, mimeType });
+        pendingChunks.shift();
+        flushError = null;
+      } catch (error) {
+        flushError = error;
+        return;
+      }
+    }
+  });
+  return flushPromise;
+}
+
+export function attachCaptureSession(sessionId) {
+  sinkSessionId = sessionId;
+  return scheduleFlush();
 }
 
 function getRecorderOptions() {
@@ -172,7 +218,7 @@ function getRecorderOptions() {
 export async function startCapture(options) {
   const audioMode = options?.audioMode || 'mic';
   const micDeviceId = options?.micDeviceId || '';
-  mediaChunks = [];
+  resetSink();
   currentLevel = 0;
   captureMode = audioMode;
   micInputStream = null;
@@ -266,7 +312,8 @@ export async function startCapture(options) {
   mimeType = mediaRecorder.mimeType || recorderOptions?.mimeType || 'audio/webm';
   mediaRecorder.ondataavailable = (event) => {
     if (event.data && event.data.size > 0) {
-      mediaChunks.push(event.data);
+      pendingChunks.push(event.data);
+      scheduleFlush();
     }
   };
   mediaRecorder.start(1000);
@@ -373,61 +420,62 @@ export function getMuteState() {
 }
 
 export async function stopCaptureAndGetPayload() {
-  if (!mediaRecorder) {
+  // Si un intento anterior detuvo el grabador pero no pudo terminar de escribir el audio, se vuelve
+  // a llamar a esta funcion solo para reintentar el envio de lo pendiente.
+  const hasPendingAudio = Boolean(sinkSessionId) && pendingChunks.length > 0;
+  if (!mediaRecorder && !hasPendingAudio) {
     return null;
   }
 
-  await new Promise((resolve) => {
-    mediaRecorder.onstop = () => resolve();
-    mediaRecorder.stop();
-  });
+  if (mediaRecorder) {
+    await new Promise((resolve) => {
+      mediaRecorder.onstop = () => resolve();
+      mediaRecorder.stop();
+    });
 
-  stopTracks();
-  stopLevelMeter();
-  if (meterAudioContext) {
-    await meterAudioContext.close();
-    meterAudioContext = null;
+    stopTracks();
+    stopLevelMeter();
+    if (meterAudioContext) {
+      await meterAudioContext.close();
+      meterAudioContext = null;
+    }
+    if (mixAudioContext) {
+      await mixAudioContext.close();
+      mixAudioContext = null;
+    }
+    mixDestination = null;
+    micGainNode = null;
+    systemGainNode = null;
+    micSourceNode = null;
+    systemSourceNode = null;
+    micConnected = false;
+    systemConnected = false;
+    analyser = null;
+    currentLevel = 0;
+    captureMode = '';
+    micInputStream = null;
+    systemInputStream = null;
+    systemDisplayStream = null;
+    micMuted = false;
+    systemMuted = false;
+    isPaused = false;
+
+    mediaRecorder = null;
   }
-  if (mixAudioContext) {
-    await mixAudioContext.close();
-    mixAudioContext = null;
-  }
-  mixDestination = null;
-  micGainNode = null;
-  systemGainNode = null;
-  micSourceNode = null;
-  systemSourceNode = null;
-  micConnected = false;
-  systemConnected = false;
-  analyser = null;
-  currentLevel = 0;
-  captureMode = '';
-  micInputStream = null;
-  systemInputStream = null;
-  systemDisplayStream = null;
-  micMuted = false;
-  systemMuted = false;
-  isPaused = false;
 
-  const blob = new Blob(mediaChunks, { type: mimeType });
-  if (!blob.size) {
-    throw new Error('No se capturo audio');
+  // Esperar a que todo lo grabado llegue a disco; un ultimo reintento cubre fallos transitorios.
+  await scheduleFlush();
+  if (pendingChunks.length) {
+    await scheduleFlush();
+  }
+  if (pendingChunks.length) {
+    const reason = flushError?.message || 'error desconocido';
+    throw new Error(`No se pudo guardar el final de la grabacion (${reason}). Intenta detener de nuevo.`);
   }
 
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-
-  mediaRecorder = null;
-  mediaChunks = [];
-
-  return {
-    base64: String(dataUrl).split(',')[1] || '',
-    mimeType,
-  };
+  const result = { mimeType };
+  resetSink();
+  return result;
 }
 
 export async function cancelCapture() {
@@ -435,7 +483,8 @@ export async function cancelCapture() {
     if (mediaRecorder && mediaRecorder.state !== 'inactive') {
       mediaRecorder.stop();
     }
-  } catch (_error) {
+  } catch {
+    // el grabador ya estaba detenido
   }
   stopTracks();
   stopLevelMeter();
@@ -456,7 +505,7 @@ export async function cancelCapture() {
   systemConnected = false;
   analyser = null;
   mediaRecorder = null;
-  mediaChunks = [];
+  resetSink();
   currentLevel = 0;
   captureMode = '';
   micInputStream = null;

@@ -1,6 +1,38 @@
-# Plan de trabajo detallado - Adcagi Resume
+# Plan de trabajo detallado - Mayrilo Recall
 
-> Nota: el nombre de trabajo original de este plan era "CallWhisper"; la aplicacion se renombro a "Adcagi Resume".
+> Nota: el nombre de trabajo original de este plan era "CallWhisper"; la aplicacion se renombro a "Adcagi Resume" y luego a "Mayrilo Recall".
+
+## Estado actual (diciembre 2026)
+
+> Este documento es el plan original. Sus casillas no se fueron marcando durante el desarrollo, asi
+> que no reflejan el avance real: el estado vigente es esta seccion.
+
+**MVP completo.** Configuracion inicial, historial, grabacion (microfono, sistema o ambos) con pausa,
+carga de archivos de audio/video, transcripcion y resumen con OpenAI, chat RAG local (LanceDB) sobre
+las sesiones, e instalador NSIS con actualizaciones automaticas desde GitHub Releases.
+
+**Robustez y seguridad agregadas despues del MVP:**
+- La grabacion se escribe en disco a medida que se graba; si la app se cierra, el audio se conserva.
+- Al arrancar, las sesiones que quedaron grabando o procesando pasan a `error` y se pueden reintentar.
+  Se pide confirmacion al cerrar la ventana con trabajo en curso.
+- `app.db` se guarda de forma atomica (temporal + rename).
+- Las API keys llegan a Python por variables de entorno, no por la linea de comandos.
+- Los procesos de Python tienen timeout (segun la duracion del audio) y se cancelan al borrar la sesion
+  o cerrar la app.
+- La interfaz y el audio se sirven por el protocolo `app://` (evita la pantalla en blanco del
+  empaquetado con `loadFile` y permite adelantar el audio sin cargarlo entero en memoria).
+- El renderer solo accede a archivos por id de sesion; CSP, `sandbox`, navegacion bloqueada e
+  instancia unica.
+- Log en `%APPDATA%/adcagi-resume/logs/main.log` (con API keys ocultas).
+- Tests con `npm test` (servicios de sesiones, base de datos, recuperacion, helpers) y lint limpio
+  con `npm run lint`.
+
+**Pendiente / decisiones abiertas:**
+- Transcripcion y resumen solo funcionan con OpenAI; la UI ya no ofrece otros proveedores. Anthropic,
+  Ollama y Custom siguen disponibles para el chat (y Ollama/Custom para embeddings).
+- Si `safeStorage` no esta disponible, las API keys se guardan solo en base64.
+- El instalador no esta firmado digitalmente (aviso de SmartScreen).
+- Ver tambien el backlog post-MVP (seccion 16).
 
 ## [ ] 0) Objetivo operativo del proyecto
 

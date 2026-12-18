@@ -1,6 +1,7 @@
 import argparse
 import json
 import mimetypes
+import os
 import re
 import shutil
 import subprocess
@@ -152,6 +153,11 @@ def convert_audio_to_mp3(audio_path, ffmpeg_path=""):
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg no esta disponible para convertir a mp3")
 
+    # Un recurso subido que ya es MP3 no se reconvierte: ffmpeg no puede escribir sobre el mismo
+    # archivo que esta leyendo, y antes eso dejaba un error largo de ffmpeg en la sesion.
+    if source.suffix.lower() == ".mp3":
+        return source
+
     target = source.with_suffix(".mp3")
     command = [
         ffmpeg_bin,
@@ -235,6 +241,55 @@ def transcribe_with_chunking(audio_path, api_key, model, language, session_dir, 
     return "\n\n".join(transcript_parts).strip()
 
 
+def strip_wrapping_code_fence(text):
+    """Quita el bloque ```markdown ... ``` cuando el modelo envuelve TODO el resumen en uno.
+
+    Algunos modelos devuelven el markdown dentro de un bloque de codigo; asi la app lo mostraba como
+    codigo en vez de con formato, y el indice del chat recibia el texto con esas marcas.
+    """
+    match = re.match(r"^\s*```(markdown|md)?[ \t]*\r?\n(.*?)\r?\n```\s*$", text or "", re.S)
+    if not match:
+        return text
+    inner = match.group(2)
+    # Sin etiqueta de lenguaje solo se desenvuelve si adentro no hay otros bloques de codigo.
+    if not match.group(1) and "```" in inner:
+        return text
+    return inner.strip()
+
+
+# Los modelos razonadores (serie o, gpt-5.x) piensan antes de responder: con una transcripcion larga la
+# respuesta puede tardar varios minutos. El limite total del procesamiento lo controla el proceso
+# principal (process-manager.service.js).
+OPENAI_SUMMARY_TIMEOUT_SECONDS = 900
+
+
+def _is_unsupported_temperature(detail):
+    text = (detail or "").lower()
+    return "temperature" in text and ("unsupported" in text or "not supported" in text or "only the default" in text)
+
+
+def _openai_post_json(url, payload, api_key, error_label, timeout=OPENAI_SUMMARY_TIMEOUT_SECONDS):
+    """POST a OpenAI. Si el modelo rechaza 'temperature' (los razonadores solo aceptan el valor por
+    defecto), reintenta una vez sin ese parametro en vez de fallar."""
+    attempt_payload = dict(payload)
+    while True:
+        req = request.Request(
+            url,
+            data=json.dumps(attempt_payload).encode("utf-8"),
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with request.urlopen(req, timeout=timeout) as resp:
+                return _read_json_response(resp)
+        except error.HTTPError as http_error:
+            detail = http_error.read().decode("utf-8", errors="replace")
+            if "temperature" in attempt_payload and _is_unsupported_temperature(detail):
+                attempt_payload.pop("temperature")
+                continue
+            raise RuntimeError(f"{error_label}: {detail}") from http_error
+
+
 def openai_summarize(transcript_text, api_key, model, summary_context=""):
     if not api_key:
         raise ValueError("Falta API key de OpenAI para resumir")
@@ -282,7 +337,8 @@ def openai_summarize(transcript_text, api_key, model, summary_context=""):
             f"Transcripcion:\n{transcript_text}"
         )
 
-    body = json.dumps(
+    data = _openai_post_json(
+        "https://api.openai.com/v1/responses",
         {
             "model": model,
             "input": [
@@ -290,34 +346,21 @@ def openai_summarize(transcript_text, api_key, model, summary_context=""):
                 {"role": "user", "content": [{"type": "input_text", "text": user_prompt}]},
             ],
             "temperature": 0.2,
-        }
-    ).encode("utf-8")
-
-    req = request.Request(
-        "https://api.openai.com/v1/responses",
-        data=body,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
         },
-        method="POST",
+        api_key,
+        "Error OpenAI resumen",
     )
-
-    try:
-        with request.urlopen(req, timeout=180) as resp:
-            data = _read_json_response(resp)
-    except error.HTTPError as http_error:
-        detail = http_error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Error OpenAI resumen: {detail}") from http_error
 
     summary = (data.get("output_text") or "").strip()
 
     if not summary:
-        output_items = data.get("output") or []
+        # La API REST no trae "output_text" (es un atajo de los SDK): el texto esta en los items de
+        # tipo "message". Los modelos razonadores agregan ademas items "reasoning", que se ignoran.
         chunks = []
-        for item in output_items:
-            content_items = item.get("content") or []
-            for content in content_items:
+        for item in data.get("output") or []:
+            if item.get("type", "message") != "message":
+                continue
+            for content in item.get("content") or []:
                 text_value = content.get("text")
                 if text_value:
                     chunks.append(text_value)
@@ -325,7 +368,8 @@ def openai_summarize(transcript_text, api_key, model, summary_context=""):
 
     if not summary:
         # Fallback a Chat Completions para mayor compatibilidad entre cuentas/modelos.
-        fallback_body = json.dumps(
+        fallback_data = _openai_post_json(
+            "https://api.openai.com/v1/chat/completions",
             {
                 "model": model,
                 "messages": [
@@ -333,29 +377,15 @@ def openai_summarize(transcript_text, api_key, model, summary_context=""):
                     {"role": "user", "content": user_prompt},
                 ],
                 "temperature": 0.2,
-            }
-        ).encode("utf-8")
-
-        fallback_req = request.Request(
-            "https://api.openai.com/v1/chat/completions",
-            data=fallback_body,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
             },
-            method="POST",
+            api_key,
+            "Error OpenAI resumen (fallback)",
         )
+        choices = fallback_data.get("choices") or []
+        if choices:
+            summary = ((choices[0].get("message") or {}).get("content") or "").strip()
 
-        try:
-            with request.urlopen(fallback_req, timeout=180) as resp:
-                fallback_data = _read_json_response(resp)
-            choices = fallback_data.get("choices") or []
-            if choices:
-                summary = ((choices[0].get("message") or {}).get("content") or "").strip()
-        except error.HTTPError as http_error:
-            detail = http_error.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Error OpenAI resumen (fallback): {detail}") from http_error
-
+    summary = strip_wrapping_code_fence(summary)
     if not summary:
         raise RuntimeError("OpenAI devolvio resumen vacio")
     return summary
@@ -445,7 +475,8 @@ def run_postprocess(args):
         final_audio_path = str(mp3_path)
         conversion_status = "converted"
         try:
-            if args.source_type != "video":
+            # Nunca borrar el original si la "conversion" devolvio el mismo archivo (ya era MP3).
+            if args.source_type != "video" and Path(original_audio_path).resolve() != Path(mp3_path).resolve():
                 Path(original_audio_path).unlink(missing_ok=True)
             if args.source_type == "video":
                 Path(transcription_input_path).unlink(missing_ok=True)
@@ -531,6 +562,24 @@ def _ollama_embed(texts, base_url, model):
     return data.get("embeddings", [])
 
 
+# Las sesiones largas generan cientos de fragmentos; mandarlos en una sola peticion puede pasar el
+# limite de tiempo (sobre todo con Ollama local) o el maximo de entradas por peticion del proveedor.
+EMBED_BATCH_SIZE = 64
+
+
+def _embed_in_batches(embed_fn, texts):
+    embeddings = []
+    for start in range(0, len(texts), EMBED_BATCH_SIZE):
+        batch = texts[start:start + EMBED_BATCH_SIZE]
+        batch_embeddings = embed_fn(batch)
+        if len(batch_embeddings) != len(batch):
+            raise RuntimeError(
+                f"El proveedor de embeddings devolvio {len(batch_embeddings)} vectores para {len(batch)} textos"
+            )
+        embeddings.extend(batch_embeddings)
+    return embeddings
+
+
 def run_embed(args):
     payload = json.loads(sys.stdin.read() or "{}")
     texts = payload.get("texts") or []
@@ -544,14 +593,20 @@ def run_embed(args):
         if provider == "openai":
             if not args.embeddings_api_key:
                 raise ValueError("Falta API key de embeddings")
-            embeddings = _openai_compatible_embed(texts, "https://api.openai.com", args.embeddings_api_key, args.embeddings_model)
+            embeddings = _embed_in_batches(
+                lambda batch: _openai_compatible_embed(batch, "https://api.openai.com", args.embeddings_api_key, args.embeddings_model),
+                texts,
+            )
         elif provider == "ollama":
             base_url = args.embeddings_base_url or "http://localhost:11434"
-            embeddings = _ollama_embed(texts, base_url, args.embeddings_model)
+            embeddings = _embed_in_batches(lambda batch: _ollama_embed(batch, base_url, args.embeddings_model), texts)
         elif provider == "custom":
             if not args.embeddings_base_url:
                 raise ValueError("Falta URL base para proveedor custom de embeddings")
-            embeddings = _openai_compatible_embed(texts, args.embeddings_base_url, args.embeddings_api_key, args.embeddings_model)
+            embeddings = _embed_in_batches(
+                lambda batch: _openai_compatible_embed(batch, args.embeddings_base_url, args.embeddings_api_key, args.embeddings_model),
+                texts,
+            )
         else:
             raise ValueError(f"Proveedor de embeddings no soportado: {provider}")
 
@@ -581,7 +636,8 @@ def _stream_openai_compatible(base_url, api_key, model, messages):
 
     req = request.Request(url, data=body, headers=headers, method="POST")
     try:
-        resp = request.urlopen(req, timeout=180)
+        # Un modelo razonador puede tardar en mandar el primer fragmento mientras piensa.
+        resp = request.urlopen(req, timeout=300)
     except error.HTTPError as http_error:
         detail = http_error.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"Error chat: {detail}") from http_error
@@ -614,7 +670,8 @@ def _stream_anthropic(api_key, model, system_prompt, messages):
     body = json.dumps(
         {
             "model": model,
-            "max_tokens": 1024,
+            # 1024 cortaba las respuestas largas (p. ej. listas de pendientes por persona).
+            "max_tokens": 4096,
             "system": system_prompt,
             "messages": messages,
             "stream": True,
@@ -685,13 +742,22 @@ def _stream_ollama(base_url, model, messages):
 def _build_context_block(context_items):
     if not context_items:
         return "No hay fragmentos de contexto disponibles."
+    source_labels = {"transcript": "transcripcion", "summary": "resumen"}
     parts = []
     for item in context_items:
         session_name = item.get("sessionName", "Sesion desconocida")
-        source = item.get("source", "")
+        session_date = item.get("sessionDate") or "fecha desconocida"
+        source = source_labels.get(item.get("source", ""), item.get("source", ""))
         text = item.get("text", "")
-        parts.append(f"[Sesion: {session_name} | {source}]\n{text}")
+        parts.append(f"[Sesion: {session_name} | Fecha: {session_date} | {source}]\n{text}")
     return "\n\n".join(parts)
+
+
+def _build_sessions_block(sessions):
+    if not sessions:
+        return "No hay reuniones indexadas."
+    lines = [f"- {item.get('date') or 'fecha desconocida'}: {item.get('name', '')}" for item in sessions]
+    return "\n".join(lines)
 
 
 def _history_messages(history):
@@ -708,11 +774,19 @@ def run_chat_stream(args):
     context_items = payload.get("context", [])
     history = payload.get("history", [])
 
+    sessions = payload.get("sessions", [])
+    today = payload.get("today", "")
+
     system_prompt = (
         "Eres un asistente que responde preguntas sobre reuniones grabadas y resumidas. "
-        "Responde solo con base en el CONTEXTO proporcionado, citando el nombre de la sesion "
-        "de la que proviene cada dato relevante. Si el contexto no tiene informacion suficiente "
-        "para responder, dilo explicitamente en espanol en vez de inventar datos.\n\n"
+        "Responde solo con base en el CONTEXTO proporcionado, citando el nombre y la fecha de la "
+        "sesion de la que proviene cada dato relevante. Usa las fechas para ubicar las reuniones en "
+        "el tiempo (por ejemplo, para saber cual es la ultima o la anterior). Si el contexto no tiene "
+        "informacion suficiente para responder, dilo explicitamente en espanol en vez de inventar "
+        "datos; si la pregunta es sobre una reunion de la lista cuyo contenido no aparece en el "
+        "contexto, sugiere preguntar desde el chat de esa sesion.\n\n"
+        f"FECHA DE HOY: {today or 'desconocida'}\n\n"
+        f"REUNIONES DISPONIBLES (fecha: nombre):\n{_build_sessions_block(sessions)}\n\n"
         f"CONTEXTO:\n{_build_context_block(context_items)}"
     )
 
@@ -764,24 +838,27 @@ def main():
     parser.add_argument("--ingestion-mode", default="live_capture")
     parser.add_argument("--language", default="es")
     parser.add_argument("--transcription-provider", default="openai")
-    parser.add_argument("--transcription-api-key", default="")
     parser.add_argument("--transcription-base-url", default="")
     parser.add_argument("--transcription-model", default="whisper-1")
     parser.add_argument("--summary-provider", default="openai")
-    parser.add_argument("--summary-api-key", default="")
     parser.add_argument("--summary-base-url", default="")
     parser.add_argument("--summary-model", default="gpt-4o-mini")
     parser.add_argument("--summary-context", default="")
     parser.add_argument("--ffmpeg-path", default="")
     parser.add_argument("--embeddings-provider", default="")
-    parser.add_argument("--embeddings-api-key", default="")
     parser.add_argument("--embeddings-base-url", default="")
     parser.add_argument("--embeddings-model", default="")
     parser.add_argument("--chat-provider", default="")
-    parser.add_argument("--chat-api-key", default="")
     parser.add_argument("--chat-base-url", default="")
     parser.add_argument("--chat-model", default="")
     args = parser.parse_args()
+
+    # Las API keys llegan por variables de entorno y no como argumentos: la linea de comandos de un
+    # proceso la puede leer cualquier programa del equipo (Administrador de tareas, WMI, etc.).
+    args.transcription_api_key = os.environ.get("ADCAGI_TRANSCRIPTION_API_KEY", "")
+    args.summary_api_key = os.environ.get("ADCAGI_SUMMARY_API_KEY", "")
+    args.embeddings_api_key = os.environ.get("ADCAGI_EMBEDDINGS_API_KEY", "")
+    args.chat_api_key = os.environ.get("ADCAGI_CHAT_API_KEY", "")
 
     if args.task == "postprocess":
         run_postprocess(args)

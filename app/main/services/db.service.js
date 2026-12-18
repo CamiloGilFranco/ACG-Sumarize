@@ -72,6 +72,7 @@ function runMigrations(db) {
     'ALTER TABLE sessions ADD COLUMN embeddings_indexed_at TEXT',
     'ALTER TABLE sessions ADD COLUMN embeddings_model_used TEXT',
     'ALTER TABLE sessions ADD COLUMN embeddings_provider_used TEXT',
+    'ALTER TABLE sessions ADD COLUMN embeddings_chunker_version INTEGER',
   ];
   alterStatements.forEach((statement) => {
     try {
@@ -107,11 +108,28 @@ async function createDatabaseService(options) {
   }
 
   runMigrations(db);
-  fs.writeFileSync(dbPath, Buffer.from(db.export()));
 
+  // sql.js mantiene la base en memoria y se vuelca completa al disco en cada cambio. Escribir directo
+  // sobre app.db deja el archivo corrupto si la app se cierra o se corta la luz a mitad de la
+  // escritura; por eso se escribe a un temporal y se reemplaza con rename, que es atomico.
   const save = () => {
-    fs.writeFileSync(dbPath, Buffer.from(db.export()));
+    const tmpPath = `${dbPath}.tmp`;
+    fs.writeFileSync(tmpPath, Buffer.from(db.export()));
+    try {
+      fs.renameSync(tmpPath, dbPath);
+    } catch (_error) {
+      // En Windows el rename puede fallar si otro proceso (p. ej. un antivirus) tiene app.db abierto
+      // un instante. Se reintenta una vez y, si sigue fallando, se escribe directo como antes.
+      try {
+        fs.renameSync(tmpPath, dbPath);
+      } catch (_retryError) {
+        fs.writeFileSync(dbPath, fs.readFileSync(tmpPath));
+        fs.rmSync(tmpPath, { force: true });
+      }
+    }
   };
+
+  save();
 
   return {
     db,

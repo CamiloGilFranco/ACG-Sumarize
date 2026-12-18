@@ -1,7 +1,12 @@
 {
   "name": "adcagi-resume",
   "version": "1.0.0",
-  "description": "Adcagi Resume - Local desktop meeting transcription app",
+  "description": "Mayrilo Recall - Graba, resume y conversa con tus reuniones",
+  "homepage": "https://github.com/CamiloGilFranco/mayrilo-recall",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CamiloGilFranco/mayrilo-recall.git"
+  },
   "main": "app/main/index.js",
   "scripts": {
     "predev": "kill-port 5180",
@@ -12,12 +17,14 @@
     "start": "electron .",
     "postinstall": "electron-builder install-app-deps",
     "fetch-python-runtime": "node scripts/fetch-python-runtime.js",
+    "test": "node --test \"tests/*.test.js\"",
+    "lint": "npm run lint --prefix app/renderer",
     "package": "npm run build:renderer && electron-builder --win --publish never",
     "release": "npm run build:renderer && electron-builder --win --publish always"
   },
   "keywords": [],
   "author": "Camilo Gil Franco",
-  "license": "ISC",
+  "license": "GPL-3.0-only",
   "type": "commonjs",
   "devDependencies": {
     "@electron/rebuild": "^4.0.4",
@@ -36,7 +43,7 @@
   },
   "build": {
     "appId": "com.adcagi.resume",
-    "productName": "Adcagi Resume",
+    "productName": "Mayrilo Recall",
     "asar": true,
     "files": [
       "app/main/**/*",
@@ -57,7 +64,8 @@
     ],
     "extraResources": [
       { "from": "python", "to": "python", "filter": ["**/*"] },
-      { "from": "vendor/python-runtime", "to": "python-runtime", "filter": ["**/*"] }
+      { "from": "vendor/python-runtime", "to": "python-runtime", "filter": ["**/*"] },
+      { "from": "LICENSE", "to": "LICENSE.txt" }
     ],
     "asarUnpack": [
       "**/node_modules/@lancedb/**/*",
@@ -65,7 +73,8 @@
     ],
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "artifactName": "Mayrilo-Recall-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -73,12 +82,12 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Adcagi Resume"
+      "shortcutName": "Mayrilo Recall"
     },
     "publish": {
       "provider": "github",
       "owner": "CamiloGilFranco",
-      "repo": "ACG-Sumarize"
+      "repo": "mayrilo-recall"
     },
     "directories": {
       "output": "release",

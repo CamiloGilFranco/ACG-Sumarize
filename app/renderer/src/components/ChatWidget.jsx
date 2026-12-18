@@ -13,6 +13,58 @@ function buildHistory(messages) {
     .map((message) => ({ role: message.role, content: message.text }));
 }
 
+// Una entrada por sesion (no una por fragmento), con sus fragmentos para poder verlos.
+function groupSourcesBySession(sources) {
+  const groups = new Map();
+  (sources || []).forEach((source) => {
+    const key = source.sessionId || source.sessionName;
+    const group = groups.get(key) || { key, sessionName: source.sessionName, sessionDate: source.sessionDate, fragments: [] };
+    group.fragments.push(source);
+    groups.set(key, group);
+  });
+  return [...groups.values()];
+}
+
+const SOURCE_LABELS = { transcript: 'Transcripción', summary: 'Resumen' };
+
+function ChatSources({ sources }) {
+  const [openKey, setOpenKey] = useState(null);
+  const groups = groupSourcesBySession(sources);
+  if (!groups.length) return null;
+  const openGroup = groups.find((group) => group.key === openKey);
+
+  return (
+    <div className="chat-sources-wrap">
+      <div className="chat-sources">
+        {groups.map((group) => (
+          <button
+            key={group.key}
+            type="button"
+            className={`chat-source-chip${group.key === openKey ? ' active' : ''}`}
+            title="Ver los fragmentos usados de esta sesión"
+            aria-expanded={group.key === openKey}
+            onClick={() => setOpenKey((current) => (current === group.key ? null : group.key))}
+          >
+            {group.sessionName}
+            {group.sessionDate ? ` · ${group.sessionDate}` : ''}
+            {group.fragments.length > 1 ? ` (${group.fragments.length})` : ''}
+          </button>
+        ))}
+      </div>
+      {openGroup && (
+        <div className="chat-source-fragments">
+          {openGroup.fragments.map((fragment, index) => (
+            <blockquote key={index} className="chat-source-fragment">
+              <span className="chat-source-fragment-label">{SOURCE_LABELS[fragment.source] || fragment.source}</span>
+              {fragment.text}
+            </blockquote>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ChatWidget({
   scope,
   sessionId,
@@ -21,6 +73,8 @@ function ChatWidget({
   embeddingsReady,
   embeddingsStatusHint,
   onOpenSettings,
+  pendingIndexCount = 0,
+  indexingCount = 0,
 }) {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState([]);
@@ -28,6 +82,7 @@ function ChatWidget({
   const [sending, setSending] = useState(false);
   const [reindexing, setReindexing] = useState(false);
   const [panelError, setPanelError] = useState('');
+  const [indexAllRequested, setIndexAllRequested] = useState(false);
   const activeRequestIdRef = useRef(null);
   const bodyRef = useRef(null);
 
@@ -96,6 +151,50 @@ function ChatWidget({
       .catch(() => {});
   };
 
+  // Detiene la respuesta en curso: el proceso del modelo se corta y se conserva lo ya recibido.
+  const stop = () => {
+    const requestId = activeRequestIdRef.current;
+    if (!requestId) return;
+    activeRequestIdRef.current = null;
+    apiClient.cancelChat(requestId).catch(() => {});
+    updateMessage(requestId, () => ({ pending: false, stopped: true }));
+    setSending(false);
+  };
+
+  const handleIndexAll = async () => {
+    setPanelError('');
+    setIndexAllRequested(true);
+    try {
+      await apiClient.indexAllSessions();
+    } catch (error) {
+      setPanelError(error.message);
+      setIndexAllRequested(false);
+    }
+  };
+
+  const showIndexing = indexingCount > 0 || (indexAllRequested && pendingIndexCount > 0);
+  const indexAllBar =
+    !isSessionScope && (pendingIndexCount > 0 || indexingCount > 0) ? (
+      <div className="chat-index-bar">
+        {showIndexing ? (
+          <span className="loading-row" style={{ padding: 0 }}>
+            <span className="spinner" /> Indexando sesiones para el chat…
+          </span>
+        ) : (
+          <>
+            <span>
+              {pendingIndexCount === 1
+                ? '1 sesión no está indexada y el chat no la ve.'
+                : `${pendingIndexCount} sesiones no están indexadas y el chat no las ve.`}
+            </span>
+            <button type="button" className="btn btn-sm" onClick={handleIndexAll}>
+              Indexar todas
+            </button>
+          </>
+        )}
+      </div>
+    ) : null;
+
   const handleReindex = async () => {
     setReindexing(true);
     setPanelError('');
@@ -162,6 +261,7 @@ function ChatWidget({
           </div>
 
           {panelError && <InlineBanner error={panelError} />}
+          {indexAllBar}
 
           {!canChat ? (
             <div className="chat-empty-state">
@@ -171,10 +271,11 @@ function ChatWidget({
                 <>
                   <p>Todavía no hay sesiones indexadas para el chat general.</p>
                   <p>
-                    Activa &ldquo;Indexar para el chat con IA&rdquo; al crear una sesión, o indexa una existente desde
-                    su detalle.
+                    {pendingIndexCount > 0
+                      ? 'Usa “Indexar todas” para que el chat pueda responder sobre tus sesiones.'
+                      : 'Activa “Indexar para el chat con IA” al crear una sesión, o indexa una existente desde su detalle.'}
                   </p>
-                  {onOpenSettings && (
+                  {onOpenSettings && pendingIndexCount === 0 && (
                     <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
                       Ir a Configuración
                     </button>
@@ -202,16 +303,9 @@ function ChatWidget({
                           </span>
                         )}
                         {message.text && <Markdown content={message.text} emptyLabel="" />}
+                        {message.stopped && <p className="chat-message-note">Respuesta detenida.</p>}
                         {message.error && <p className="chat-message-error">{message.error}</p>}
-                        {message.sources?.length > 0 && (
-                          <div className="chat-sources">
-                            {message.sources.map((source, index) => (
-                              <span key={index} className="chat-source-chip">
-                                {source.sessionName}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                        <ChatSources sources={message.sources} />
                       </>
                     ) : (
                       <p style={{ margin: 0 }}>{message.text}</p>
@@ -235,9 +329,15 @@ function ChatWidget({
                     placeholder="Escribe tu pregunta…"
                     disabled={sending}
                   />
-                  <button type="submit" className="btn btn-icon btn-primary" disabled={sending || !input.trim()} aria-label="Enviar">
-                    <Icon name="send" size={16} />
-                  </button>
+                  {sending ? (
+                    <button type="button" className="btn btn-icon" onClick={stop} aria-label="Detener respuesta" title="Detener respuesta">
+                      <Icon name="stop" size={16} />
+                    </button>
+                  ) : (
+                    <button type="submit" className="btn btn-icon btn-primary" disabled={!input.trim()} aria-label="Enviar">
+                      <Icon name="send" size={16} />
+                    </button>
+                  )}
                 </div>
               </form>
             </>

@@ -1,12 +1,13 @@
 import { useMemo } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+import { stripWrappingCodeFence } from '../utils/markdown';
 
 marked.setOptions({ gfm: true, breaks: true });
 
 function Markdown({ content, emptyLabel = 'Sin contenido disponible.' }) {
   const html = useMemo(() => {
-    const source = String(content || '').trim();
+    const source = stripWrappingCodeFence(content).trim();
     if (!source) return '';
     const rawHtml = marked.parse(source);
     return DOMPurify.sanitize(rawHtml);

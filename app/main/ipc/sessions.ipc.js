@@ -1,6 +1,8 @@
 const { shell, dialog, BrowserWindow } = require('electron');
 const fs = require('fs');
 
+const TEXT_KINDS = { transcript: 'transcriptPath', summary: 'summaryPath' };
+
 function registerSessionsIpc(ipcMain, services) {
   const sessionsService = services?.sessions;
 
@@ -28,8 +30,11 @@ function registerSessionsIpc(ipcMain, services) {
   ipcMain.handle('sessions:getById', async (_event, payload) => {
     return sessionsService.getById(payload?.sessionId);
   });
-  ipcMain.handle('sessions:saveAudio', async (_event, payload) => {
-    return sessionsService.saveAudio(payload?.sessionId, payload);
+  ipcMain.handle('sessions:appendAudioChunk', async (_event, payload) => {
+    return sessionsService.appendAudioChunk(payload?.sessionId, payload);
+  });
+  ipcMain.handle('sessions:finalizeAudio', async (_event, payload) => {
+    return sessionsService.finalizeAudio(payload?.sessionId, payload);
   });
   ipcMain.handle('sessions:retryProcessing', async (_event, payload) => {
     return sessionsService.retryProcessing(payload?.sessionId);
@@ -40,30 +45,26 @@ function registerSessionsIpc(ipcMain, services) {
   ipcMain.handle('sessions:cancel', async (_event, payload) => {
     return sessionsService.cancelSession(payload?.sessionId);
   });
-  ipcMain.handle('sessions:openPath', async (_event, payload) => {
-    const targetPath = payload?.targetPath;
-    if (!targetPath) {
-      throw new Error('targetPath requerido');
+  // El renderer solo pide por id de sesion; las rutas reales salen de la base de datos. Antes estos
+  // canales aceptaban cualquier ruta, lo que permitia leer o abrir cualquier archivo del disco.
+  ipcMain.handle('sessions:openFolder', async (_event, payload) => {
+    const session = sessionsService.getById(payload?.sessionId);
+    if (!session?.sessionDir) {
+      throw new Error('Sesion no encontrada');
     }
-    const result = await shell.openPath(targetPath);
+    const result = await shell.openPath(session.sessionDir);
     return { ok: result === '', message: result };
   });
-  ipcMain.handle('sessions:readTextFile', async (_event, payload) => {
-    const targetPath = payload?.targetPath;
-    if (!targetPath) {
-      throw new Error('targetPath requerido');
+  ipcMain.handle('sessions:readText', async (_event, payload) => {
+    const session = sessionsService.getById(payload?.sessionId);
+    if (!session) {
+      throw new Error('Sesion no encontrada');
+    }
+    const targetPath = TEXT_KINDS[payload?.kind] ? session[TEXT_KINDS[payload.kind]] : null;
+    if (!targetPath || !fs.existsSync(targetPath)) {
+      return '';
     }
     return fs.readFileSync(targetPath, 'utf-8');
-  });
-  ipcMain.handle('sessions:readAudioDataUrl', async (_event, payload) => {
-    const targetPath = payload?.targetPath;
-    if (!targetPath) {
-      throw new Error('targetPath requerido');
-    }
-    const buffer = fs.readFileSync(targetPath);
-    const extension = (targetPath.split('.').pop() || 'webm').toLowerCase();
-    const mimeType = extension === 'ogg' ? 'audio/ogg' : extension === 'mp3' ? 'audio/mpeg' : 'audio/webm';
-    return `data:${mimeType};base64,${buffer.toString('base64')}`;
   });
   ipcMain.handle('resources:pickFile', async () => {
     const focusedWindow = BrowserWindow.getFocusedWindow() || undefined;
